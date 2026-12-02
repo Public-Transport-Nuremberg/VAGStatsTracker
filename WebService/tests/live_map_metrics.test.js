@@ -146,8 +146,66 @@ test('failed refresh retains the last snapshot; a subsequent empty refresh clear
     assert.ok(emptySnapshot.totals.LastRefreshTimestamp > 0);
 });
 
+test('metrics list collection skips unexpected replies and preserves the affected keys', async () => {
+    const warnings = [];
+    const deletedKeys = [];
+    const redis = loadModule('lib/redis/index.js', {
+        ioredis: class {
+            async lrange(key, start, end) {
+                assert.equal(start, 0);
+                assert.equal(end, -1);
+                switch (key) {
+                    case 'METRICLIST:Trip.RequestTime': return 'unexpected reply';
+                    case 'METRICLIST:Trips.RequestTime': return ['10', '30'];
+                    case 'ERRORLIST:Trip.Statuscode': throw new Error('WRONGTYPE Operation against a key holding the wrong kind of value');
+                    case 'ERRORLIST:Trips.Statuscode': return ['500', '500'];
+                    case 'ERRORLIST:Departure.Statuscode': return null;
+                    default: throw new Error('Redis unavailable');
+                }
+            }
+            async del(key) { deletedKeys.push(key); }
+        },
+    }, { console: { warn: (...args) => warnings.push(args.join(' ')) } });
+
+    const rates = await redis.calculateRateAndAverageResponseTimeAndReset([
+        'METRICLIST:Trip.RequestTime', 'METRICLIST:Trips.RequestTime',
+    ], 2);
+    const statusCodes = await redis.countStatusCodesByKey([
+        'ERRORLIST:Trip.Statuscode', 'ERRORLIST:Departure.Statuscode', 'ERRORLIST:Trips.Statuscode',
+    ]);
+
+    assert.deepEqual(Object.keys(rates), ['Trips.RequestTime']);
+    assert.equal(rates['Trips.RequestTime'].rate, '1.00');
+    assert.equal(rates['Trips.RequestTime'].averageResponseTime, '20');
+    assert.deepEqual(Object.keys(statusCodes), ['Trips.Statuscode']);
+    assert.equal(statusCodes['Trips.Statuscode']['500'], 2);
+    assert.deepEqual(deletedKeys, ['METRICLIST:Trips.RequestTime', 'ERRORLIST:Trips.Statuscode']);
+    assert.equal(warnings.length, 3);
+    assert.match(warnings[0], /METRICLIST:Trip\.RequestTime \(received string\)/);
+    assert.match(warnings[1], /ERRORLIST:Trip\.Statuscode$/);
+    assert.match(warnings[2], /ERRORLIST:Departure\.Statuscode \(received null\)/);
+    await assert.rejects(redis.countStatusCodesByKey(['ERRORLIST:Unavailable.Statuscode']), /Redis unavailable/);
+});
+
 test('metrics endpoint emits valid gauges and product labels alongside existing metrics', async () => {
     let handler;
+    let refresh;
+    const warnings = [];
+    const errors = [];
+    const redisValues = {
+        'METRIC:TotalTripsActive.Bus': '7',
+        'METRIC:LiveGPS.RequestDurationMilliseconds': '125.75',
+        'METRIC:LiveGPS.LastRequestTimestamp': '1234.567',
+        'METRIC:QueuedTotalTrips.Active': 'METRIC:QueuedTotalTrips.Active',
+        'METRIC:QueuedTotalTrips.Completed': '0',
+        'METRIC:QueuedTotalTrips.Failed': null,
+    };
+    const redis = loadModule('lib/redis/index.js', {
+        ioredis: class {
+            async mget(keys) { return keys.map((key) => redisValues[key]); }
+        },
+    }, { console: { warn: (...args) => warnings.push(args.join(' ')) } });
+    let infoError;
     const liveMetrics = loadModule('lib/live_map/metrics.js');
     const config = require('../config/metrics');
     loadModule('api/metrics.js', {
@@ -159,25 +217,23 @@ test('metrics endpoint emits valid gauges and product labels alongside existing 
         '@lib/live_map/metrics': liveMetrics,
         '@lib/live_gps/metrics': require('../lib/live_gps/metrics'),
         '@lib/redis': {
-            findAllMetricKeys: async () => [
-                'METRIC:TotalTripsActive.Bus',
-                'METRIC:LiveGPS.RequestDurationMilliseconds',
-                'METRIC:LiveGPS.LastRequestTimestamp',
-            ],
+            findAllMetricKeys: async () => Object.keys(redisValues),
             findAllMetricListKeys: async () => [],
             findAllErrorListKeys: async () => [],
             findAllTripKeys: async () => ['TRIP:1'],
-            getValuesFromKeys: async () => ({
-                'TotalTripsActive.Bus': 7,
-                'LiveGPS.RequestDurationMilliseconds': 125.75,
-                'LiveGPS.LastRequestTimestamp': 1234.567,
-            }),
+            getMetricValues: redis.getMetricValues,
             calculateRateAndAverageResponseTimeAndReset: async () => ({}),
             countStatusCodesByKey: async () => ({}),
-            monitorRedis: async () => ({}),
+            monitorRedis: async () => {
+                if (infoError) throw infoError;
+                return {};
+            },
             getGpsVehicleValues: async () => ({}),
         },
-    }, { setInterval: () => {} });
+    }, {
+        setInterval: (callback) => { refresh = callback; },
+        console: { error: (...args) => errors.push(args) },
+    });
     let body;
     let status;
     let contentType;
@@ -196,6 +252,10 @@ test('metrics endpoint emits valid gauges and product labels alongside existing 
     assert.match(body, /^LiveGPS_RequestDurationMilliseconds 125\.75$/m);
     assert.match(body, /^# TYPE LiveGPS_RequestDurationMilliseconds gauge$/m);
     assert.match(body, /^LiveGPS_LastRequestTimestamp 1234\.567$/m);
+    assert.match(body, /^QueuedTotalTrips_Completed 0$/m);
+    assert.doesNotMatch(body, /QueuedTotalTrips_(Active|Failed)/);
+    assert.equal(warnings.length, 1);
+    assert.match(warnings[0], /METRIC:QueuedTotalTrips\.Active$/);
     assert.match(body, /^LiveMap_Trips 2$/m);
     assert.match(body, /^LiveMap_EstimatedGPSTripsByProduct\{product="Bus"\} 1$/m);
     assert.match(body, /^LiveMap_StopFallbackTripsByProduct\{product="Tram"\} 1$/m);
@@ -213,4 +273,20 @@ test('metrics endpoint emits valid gauges and product labels alongside existing 
     await handler({}, response);
     assert.match(body, /^LiveMap_Trips 0$/m);
     assert.match(body, /^LiveMap_EstimatedGPSTripsByProduct\{product="Bus"\} 0$/m);
+
+    redisValues['METRIC:TotalTripsActive.Bus'] = '8';
+    redisValues['METRIC:QueuedTotalTrips.Active'] = '2';
+    infoError = new Error('Redis unavailable');
+    await refresh();
+    assert.equal(errors.length, 1);
+    assert.equal(errors[0][1], infoError);
+    await handler({}, response);
+    assert.match(body, /^TotalTripsActive_Bus 7$/m);
+    assert.doesNotMatch(body, /QueuedTotalTrips_Active/);
+
+    infoError = undefined;
+    await refresh();
+    await handler({}, response);
+    assert.match(body, /^TotalTripsActive_Bus 8$/m);
+    assert.match(body, /^QueuedTotalTrips_Active 2$/m);
 });

@@ -1,6 +1,6 @@
 const express = require('ultimate-express');
 const { limiter } = require('@middleware/limiter');
-const { monitorRedis, findAllMetricKeys, getValuesFromKeys, calculateRateAndAverageResponseTimeAndReset, findAllMetricListKeys, countStatusCodesByKey, findAllErrorListKeys, findAllTripKeys, getGpsVehicleValues } = require('@lib/redis');
+const { monitorRedis, findAllMetricKeys, getMetricValues, calculateRateAndAverageResponseTimeAndReset, findAllMetricListKeys, countStatusCodesByKey, findAllErrorListKeys, findAllTripKeys, getGpsVehicleValues } = require('@lib/redis');
 const { Keys, Metric, MetricList, ErrorList, RedisInfo, LiveMap, LiveGPS } = require('@config/metrics');
 const { getLiveMapMetrics } = require('@lib/live_map/metrics');
 const { summarizeGpsVehicles } = require('@lib/live_gps/metrics');
@@ -12,8 +12,7 @@ const PluginRequirements = []; //Put your Requirements and version here <Name, n
 const PluginVersion = '0.0.1'; //This plugins version
 
 const metricsScanTime = 2; // Scan for metrics every 2 seconds
-let metricsFirstScan = false;
-const metricsTempObject = {};
+let metricsSnapshot;
 
 const fallbackMetric = (...parts) => {
     let name = parts.join('_').replace(/[^a-zA-Z0-9_:]/g, '_');
@@ -31,27 +30,30 @@ const updateMetrics = async () => {
     const allMetricListKeys = await findAllMetricListKeys();
     const allErrorListKeys = await findAllErrorListKeys();
     const allTripKeys = await findAllTripKeys();
-    metricsTempObject.allMetricValues = await getValuesFromKeys("METRIC:", allMetricKeys);
-    metricsTempObject.ratesAndAverages = await calculateRateAndAverageResponseTimeAndReset(allMetricListKeys, metricsScanTime);
-    metricsTempObject.statusCodeCounts = await countStatusCodesByKey(allErrorListKeys);
-    metricsTempObject.RedisInfo = await monitorRedis() ?? {};
-    metricsTempObject.keys = {
-        allMetricKeys: allMetricKeys.length,
-        allMetricListKeys: allMetricListKeys.length,
-        allErrorListKeys: allErrorListKeys.length,
-        allTripKeys: allTripKeys.length
-    }
-    metricsFirstScan = true;
-}
+    metricsSnapshot = {
+        allMetricValues: await getMetricValues(allMetricKeys),
+        ratesAndAverages: await calculateRateAndAverageResponseTimeAndReset(allMetricListKeys, metricsScanTime),
+        statusCodeCounts: await countStatusCodesByKey(allErrorListKeys),
+        RedisInfo: await monitorRedis() ?? {},
+        keys: {
+            allMetricKeys: allMetricKeys.length,
+            allMetricListKeys: allMetricListKeys.length,
+            allErrorListKeys: allErrorListKeys.length,
+            allTripKeys: allTripKeys.length,
+        },
+    };
+};
 
-updateMetrics();
+const refreshMetrics = () => updateMetrics().catch((error) => {
+    console.error('[Metrics] Redis metrics refresh failed:', error);
+});
 
-setInterval(() => {
-    updateMetrics()
-}, metricsScanTime * 1000);
+refreshMetrics();
+setInterval(refreshMetrics, metricsScanTime * 1000);
 
 router.get('/', limiter(), async (req, res) => {
-    if(!metricsFirstScan) {
+    const snapshot = metricsSnapshot;
+    if (!snapshot) {
         return res.status(503).send('Metrics are not ready yet');
     }
     // Read fresh VMI snapshots on every scrape, so expiry is respected even
@@ -59,7 +61,7 @@ router.get('/', limiter(), async (req, res) => {
     const liveGpsMetrics = summarizeGpsVehicles(await getGpsVehicleValues({}));
     let metrics = [];
 
-    for (const [key, value] of Object.entries(metricsTempObject.keys)) {
+    for (const [key, value] of Object.entries(snapshot.keys)) {
         const metric = Keys[key] || fallbackMetric('Keys', key);
         metrics.push(`# HELP ${metric.Metric} ${metric.Help}`);
         metrics.push(`# TYPE ${metric.Metric} ${metric.Type}`);
@@ -67,7 +69,7 @@ router.get('/', limiter(), async (req, res) => {
         metrics.push(`${metric.Metric} ${value}`);
     }
 
-    for (const [key, value] of Object.entries(metricsTempObject.allMetricValues)) {
+    for (const [key, value] of Object.entries(snapshot.allMetricValues)) {
         const metric = Metric[key] || fallbackMetric('Metric', key);
         metrics.push(`# HELP ${metric.Metric} ${metric.Help}`);
         metrics.push(`# TYPE ${metric.Metric} ${metric.Type}`);
@@ -75,7 +77,7 @@ router.get('/', limiter(), async (req, res) => {
         metrics.push(`${metric.Metric} ${value}`);
     }
 
-    for (const [key, value] of Object.entries(metricsTempObject.ratesAndAverages)) {
+    for (const [key, value] of Object.entries(snapshot.ratesAndAverages)) {
         for (const [sub_key, sub_value] of Object.entries(value)) {
             const metric = MetricList[key]?.[sub_key] || fallbackMetric('MetricList', key, sub_key);
             metrics.push(`# HELP ${metric.Metric} ${metric.Help}`);
@@ -85,7 +87,7 @@ router.get('/', limiter(), async (req, res) => {
         }
     }
 
-    for (const [key, value] of Object.entries(metricsTempObject.statusCodeCounts)) {
+    for (const [key, value] of Object.entries(snapshot.statusCodeCounts)) {
         for (const [sub_key, sub_value] of Object.entries(value)) {
             
             const metric = ErrorList[key]?.[sub_key] || fallbackMetric('ErrorList', key, sub_key);
@@ -96,7 +98,7 @@ router.get('/', limiter(), async (req, res) => {
         }
     }
 
-    for (const [key, value] of Object.entries(metricsTempObject.RedisInfo)) {
+    for (const [key, value] of Object.entries(snapshot.RedisInfo)) {
         for (const [sub_key, sub_value] of Object.entries(value)) {
             
             const metric = RedisInfo[key]?.[sub_key] || fallbackMetric('RedisInfo', key, sub_key);

@@ -63,7 +63,7 @@ mock(path.join(root, 'lib/redis'), {
     findAllMetricListKeys: async () => [],
     findAllErrorListKeys: async () => [],
     findAllTripKeys: async () => [],
-    getValuesFromKeys: async () => ({
+    getMetricValues: async () => ({
         'LiveGPS.RequestDurationMilliseconds': 125.75,
         'LiveGPS.LastRequestTimestamp': now / 1000,
     }),

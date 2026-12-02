@@ -77,6 +77,27 @@ const findAllMetricKeys = async () => {
     return keys;
 }
 
+const getMetricValues = async (keys) => {
+    if (keys.length === 0) return {};
+    const values = await redis.mget(keys);
+    const metrics = {};
+
+    for (const [index, rawValue] of values.entries()) {
+        if (rawValue === null) continue;
+
+        const key = keys[index];
+        const value = Number(rawValue);
+        if (rawValue.trim() === '' || !Number.isFinite(value)) {
+            console.warn('[Metrics] Skipping Redis key with a non-numeric value:', key);
+            continue;
+        }
+
+        metrics[key.slice('METRIC:'.length)] = value;
+    }
+
+    return metrics;
+};
+
 const findAllMetricListKeys = async () => {
     const keys = await redis.keys('METRICLIST:*');
     return keys;
@@ -331,11 +352,31 @@ const getTripValuesInBoundingBox = async (boundingBox) => {
     return getTripValuesByIds(tripIds);
 };
 
+const readMetricList = async (key) => {
+    let values;
+    try {
+        values = await redis.lrange(key, 0, -1);
+    } catch (error) {
+        if (!error.message.startsWith('WRONGTYPE ')) throw error;
+        console.warn('[Metrics] Skipping Redis key with an unexpected data type:', key);
+        return null;
+    }
+
+    if (!Array.isArray(values)) {
+        const replyType = values === null ? 'null' : typeof values;
+        console.warn('[Metrics] Skipping unexpected LRANGE reply for Redis key:', key, `(received ${replyType})`);
+        return null;
+    }
+
+    return values;
+};
+
 const calculateRateAndAverageResponseTimeAndReset = async (keys, timeframeInSeconds) => {
     const ratesAndAverages = {};
 
     for (const key of keys) {
-        const responses = await redis.lrange(key, 0, -1);
+        const responses = await readMetricList(key);
+        if (responses === null) continue;
         const count = responses.length;
         const rate = (count / timeframeInSeconds).toFixed(2);
 
@@ -359,7 +400,8 @@ const countStatusCodesByKey = async (keys) => {
     const allStatusCodeCounts = {};
 
     for (const key of keys) {
-        const statusCodes = await redis.lrange(key, 0, -1);
+        const statusCodes = await readMetricList(key);
+        if (statusCodes === null) continue;
         const statusCodeCounts = {};
 
         for (const code of statusCodes) {
@@ -384,6 +426,7 @@ module.exports = {
     getGpsVehicleValues,
     monitorRedis,
     findAllMetricKeys,
+    getMetricValues,
     findAllMetricListKeys,
     findAllErrorListKeys,
     findAllErrorIDKeys,

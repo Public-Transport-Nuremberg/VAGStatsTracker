@@ -94,7 +94,7 @@ const loadMetricsEndpoint = (getGpsVehicleValues) => {
         '@lib/redis': {
             findAllMetricKeys: async () => [], findAllMetricListKeys: async () => [],
             findAllErrorListKeys: async () => [], findAllTripKeys: async () => [],
-            getValuesFromKeys: async () => ({}),
+            getMetricValues: async () => ({}),
             calculateRateAndAverageResponseTimeAndReset: async () => ({}),
             countStatusCodesByKey: async () => ({}), monitorRedis: async () => ({}),
             getGpsVehicleValues,
