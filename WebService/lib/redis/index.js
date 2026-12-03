@@ -27,12 +27,13 @@ const redisData = {
 
 // Initialize Redis connection
 const redis = new Redis(redisData);
+const metricsRedis = new Redis({ ...redisData, lazyConnect: true, connectionName: 'vagstats-metrics' });
 
 const getGpsVehicleValues = (query, now) => require('../live_gps').readGpsVehicleValues(redis, query, now);
 
 // Function to parse Redis info output and extract relevant values
 const monitorRedis = async () => {
-    const info = await redis.info();
+    const info = await metricsRedis.info();
     
     const lines = info.split('\n').filter(line => line.trim() !== '');
 
@@ -72,14 +73,41 @@ const monitorRedis = async () => {
     return data;
 };
 
-const findAllMetricKeys = async () => {
-    const keys = await redis.keys('METRIC:*');
-    return keys;
-}
+const findMetricsKeys = async () => {
+    const groups = {
+        METRIC: new Set(),
+        METRICLIST: new Set(),
+        ERRORLIST: new Set(),
+        TRIP: new Set(),
+    };
+    let cursor = '0';
+    do {
+        const reply = await metricsRedis.scan(cursor, 'MATCH', '[EMT]*:*', 'COUNT', 10000);
+        if (!Array.isArray(reply) || typeof reply[0] !== 'string' || !Array.isArray(reply[1])) {
+            throw new Error('Unexpected SCAN reply for Redis metrics');
+        }
+        const [nextCursor, keys] = reply;
+        for (const key of keys) {
+            const prefix = key.slice(0, key.indexOf(':'));
+            if (Object.hasOwn(groups, prefix)) groups[prefix].add(key);
+        }
+        cursor = nextCursor;
+    } while (cursor !== '0');
+
+    return {
+        metricKeys: [...groups.METRIC],
+        metricListKeys: [...groups.METRICLIST],
+        errorListKeys: [...groups.ERRORLIST],
+        tripCount: groups.TRIP.size,
+    };
+};
 
 const getMetricValues = async (keys) => {
     if (keys.length === 0) return {};
-    const values = await redis.mget(keys);
+    const values = await metricsRedis.mget(keys);
+    if (!Array.isArray(values) || values.length !== keys.length) {
+        throw new Error('Unexpected MGET reply for Redis metrics');
+    }
     const metrics = {};
 
     for (const [index, rawValue] of values.entries()) {
@@ -87,7 +115,7 @@ const getMetricValues = async (keys) => {
 
         const key = keys[index];
         const value = Number(rawValue);
-        if (rawValue.trim() === '' || !Number.isFinite(value)) {
+        if (typeof rawValue !== 'string' || rawValue.trim() === '' || !Number.isFinite(value)) {
             console.warn('[Metrics] Skipping Redis key with a non-numeric value:', key);
             continue;
         }
@@ -97,15 +125,6 @@ const getMetricValues = async (keys) => {
 
     return metrics;
 };
-
-const findAllMetricListKeys = async () => {
-    const keys = await redis.keys('METRICLIST:*');
-    return keys;
-}
-const findAllErrorListKeys = async () => {
-    const keys = await redis.keys('ERRORLIST:*');
-    return keys;
-}
 
 const findAllErrorIDKeys = async () => {
     const keys = await redis.keys('ERRORID:*');
@@ -355,7 +374,7 @@ const getTripValuesInBoundingBox = async (boundingBox) => {
 const readMetricList = async (key) => {
     let values;
     try {
-        values = await redis.lrange(key, 0, -1);
+        values = await metricsRedis.lrange(key, 0, -1);
     } catch (error) {
         if (!error.message.startsWith('WRONGTYPE ')) throw error;
         console.warn('[Metrics] Skipping Redis key with an unexpected data type:', key);
@@ -390,7 +409,7 @@ const calculateRateAndAverageResponseTimeAndReset = async (keys, timeframeInSeco
             averageResponseTime
         };
 
-        await redis.del(key);
+        await metricsRedis.del(key);
     }
 
     return ratesAndAverages;
@@ -413,7 +432,7 @@ const countStatusCodesByKey = async (keys) => {
 
         allStatusCodeCounts[key.replace("ERRORLIST:", "")] = statusCodeCounts;
 
-        await redis.del(key);
+        await metricsRedis.del(key);
     }
 
     return allStatusCodeCounts;
@@ -425,10 +444,8 @@ module.exports = {
     readLiveMapHealth: () => require('../live_map/health').readLiveMapHealth(redis),
     getGpsVehicleValues,
     monitorRedis,
-    findAllMetricKeys,
+    findMetricsKeys,
     getMetricValues,
-    findAllMetricListKeys,
-    findAllErrorListKeys,
     findAllErrorIDKeys,
     findAllTripKeys,
     getDepartureDiscoveryDiagnostics,

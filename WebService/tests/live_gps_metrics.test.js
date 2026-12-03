@@ -92,8 +92,7 @@ const loadMetricsEndpoint = (getGpsVehicleValues) => {
         '@lib/live_map/metrics': { getLiveMapMetrics: () => ({ totals: {}, byProduct: {} }) },
         '@lib/live_gps/metrics': { summarizeGpsVehicles },
         '@lib/redis': {
-            findAllMetricKeys: async () => [], findAllMetricListKeys: async () => [],
-            findAllErrorListKeys: async () => [], findAllTripKeys: async () => [],
+            findMetricsKeys: async () => ({ metricKeys: [], metricListKeys: [], errorListKeys: [], tripCount: 0 }),
             getMetricValues: async () => ({}),
             calculateRateAndAverageResponseTimeAndReset: async () => ({}),
             countStatusCodesByKey: async () => ({}), monitorRedis: async () => ({}),

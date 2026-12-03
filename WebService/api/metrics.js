@@ -1,6 +1,6 @@
 const express = require('ultimate-express');
 const { limiter } = require('@middleware/limiter');
-const { monitorRedis, findAllMetricKeys, getMetricValues, calculateRateAndAverageResponseTimeAndReset, findAllMetricListKeys, countStatusCodesByKey, findAllErrorListKeys, findAllTripKeys, getGpsVehicleValues } = require('@lib/redis');
+const { monitorRedis, findMetricsKeys, getMetricValues, calculateRateAndAverageResponseTimeAndReset, countStatusCodesByKey, getGpsVehicleValues } = require('@lib/redis');
 const { Keys, Metric, MetricList, ErrorList, RedisInfo, LiveMap, LiveGPS } = require('@config/metrics');
 const { getLiveMapMetrics } = require('@lib/live_map/metrics');
 const { summarizeGpsVehicles } = require('@lib/live_gps/metrics');
@@ -13,6 +13,8 @@ const PluginVersion = '0.0.1'; //This plugins version
 
 const metricsScanTime = 2; // Scan for metrics every 2 seconds
 let metricsSnapshot;
+let refreshInProgress;
+let lastRateReadAt;
 
 const fallbackMetric = (...parts) => {
     let name = parts.join('_').replace(/[^a-zA-Z0-9_:]/g, '_');
@@ -26,27 +28,36 @@ const fallbackMetric = (...parts) => {
 };
 
 const updateMetrics = async () => {
-    const allMetricKeys = await findAllMetricKeys();
-    const allMetricListKeys = await findAllMetricListKeys();
-    const allErrorListKeys = await findAllErrorListKeys();
-    const allTripKeys = await findAllTripKeys();
+    const { metricKeys, metricListKeys, errorListKeys, tripCount } = await findMetricsKeys();
+    const allMetricValues = await getMetricValues(metricKeys);
+    const rateReadAt = Date.now();
+    const elapsed = lastRateReadAt ? Math.max(1, rateReadAt - lastRateReadAt) / 1000 : metricsScanTime;
+    const ratesAndAverages = await calculateRateAndAverageResponseTimeAndReset(metricListKeys, elapsed);
+    lastRateReadAt = rateReadAt;
     metricsSnapshot = {
-        allMetricValues: await getMetricValues(allMetricKeys),
-        ratesAndAverages: await calculateRateAndAverageResponseTimeAndReset(allMetricListKeys, metricsScanTime),
-        statusCodeCounts: await countStatusCodesByKey(allErrorListKeys),
+        allMetricValues,
+        ratesAndAverages,
+        statusCodeCounts: await countStatusCodesByKey(errorListKeys),
         RedisInfo: await monitorRedis() ?? {},
         keys: {
-            allMetricKeys: allMetricKeys.length,
-            allMetricListKeys: allMetricListKeys.length,
-            allErrorListKeys: allErrorListKeys.length,
-            allTripKeys: allTripKeys.length,
+            allMetricKeys: metricKeys.length,
+            allMetricListKeys: metricListKeys.length,
+            allErrorListKeys: errorListKeys.length,
+            allTripKeys: tripCount,
         },
     };
 };
 
-const refreshMetrics = () => updateMetrics().catch((error) => {
-    console.error('[Metrics] Redis metrics refresh failed:', error);
-});
+const refreshMetrics = () => {
+    if (!refreshInProgress) {
+        refreshInProgress = updateMetrics().catch((error) => {
+            console.error('[Metrics] Redis metrics refresh failed:', error);
+        }).finally(() => {
+            refreshInProgress = undefined;
+        });
+    }
+    return refreshInProgress;
+};
 
 refreshMetrics();
 setInterval(refreshMetrics, metricsScanTime * 1000);

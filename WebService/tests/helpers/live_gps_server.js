@@ -59,10 +59,12 @@ mock(path.join(root, 'lib/redis'), {
     getIndexedTripValues: async () => ({ 'fixture-puls': trip }),
     getTripValuesInBoundingBox: async () => ({ 'fixture-puls': trip }),
     updateTripLocations: async () => 1,
-    findAllMetricKeys: async () => ['METRIC:LiveGPS.RequestDurationMilliseconds', 'METRIC:LiveGPS.LastRequestTimestamp'],
-    findAllMetricListKeys: async () => [],
-    findAllErrorListKeys: async () => [],
-    findAllTripKeys: async () => [],
+    findMetricsKeys: async () => ({
+        metricKeys: ['METRIC:LiveGPS.RequestDurationMilliseconds', 'METRIC:LiveGPS.LastRequestTimestamp'],
+        metricListKeys: [],
+        errorListKeys: [],
+        tripCount: 0,
+    }),
     getMetricValues: async () => ({
         'LiveGPS.RequestDurationMilliseconds': 125.75,
         'LiveGPS.LastRequestTimestamp': now / 1000,

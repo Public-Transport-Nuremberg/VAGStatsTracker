@@ -151,7 +151,16 @@ test('metrics list collection skips unexpected replies and preserves the affecte
     const deletedKeys = [];
     const redis = loadModule('lib/redis/index.js', {
         ioredis: class {
+            constructor(options) { this.connectionName = options.connectionName; }
+            async scan(cursor, command, pattern, count, size) {
+                assert.equal(this.connectionName, 'vagstats-metrics');
+                assert.deepEqual([command, pattern, count, size], ['MATCH', '[EMT]*:*', 'COUNT', 10000]);
+                if (cursor === '0') return ['42', ['TRIP:1', 'METRIC:Test', 'METRICLIST:Trip.RequestTime']];
+                assert.equal(cursor, '42');
+                return ['0', ['TRIP:1', 'TRIP:2', 'ERRORLIST:Trip.Statuscode', 'ERRORID:ignored']];
+            }
             async lrange(key, start, end) {
+                assert.equal(this.connectionName, 'vagstats-metrics');
                 assert.equal(start, 0);
                 assert.equal(end, -1);
                 switch (key) {
@@ -166,6 +175,12 @@ test('metrics list collection skips unexpected replies and preserves the affecte
             async del(key) { deletedKeys.push(key); }
         },
     }, { console: { warn: (...args) => warnings.push(args.join(' ')) } });
+
+    const groups = await redis.findMetricsKeys();
+    assert.deepEqual(Array.from(groups.metricKeys), ['METRIC:Test']);
+    assert.deepEqual(Array.from(groups.metricListKeys), ['METRICLIST:Trip.RequestTime']);
+    assert.deepEqual(Array.from(groups.errorListKeys), ['ERRORLIST:Trip.Statuscode']);
+    assert.equal(groups.tripCount, 2);
 
     const rates = await redis.calculateRateAndAverageResponseTimeAndReset([
         'METRICLIST:Trip.RequestTime', 'METRICLIST:Trips.RequestTime',
@@ -217,10 +232,9 @@ test('metrics endpoint emits valid gauges and product labels alongside existing 
         '@lib/live_map/metrics': liveMetrics,
         '@lib/live_gps/metrics': require('../lib/live_gps/metrics'),
         '@lib/redis': {
-            findAllMetricKeys: async () => Object.keys(redisValues),
-            findAllMetricListKeys: async () => [],
-            findAllErrorListKeys: async () => [],
-            findAllTripKeys: async () => ['TRIP:1'],
+            findMetricsKeys: async () => ({
+                metricKeys: Object.keys(redisValues), metricListKeys: [], errorListKeys: [], tripCount: 1,
+            }),
             getMetricValues: redis.getMetricValues,
             calculateRateAndAverageResponseTimeAndReset: async () => ({}),
             countStatusCodesByKey: async () => ({}),
@@ -277,7 +291,9 @@ test('metrics endpoint emits valid gauges and product labels alongside existing 
     redisValues['METRIC:TotalTripsActive.Bus'] = '8';
     redisValues['METRIC:QueuedTotalTrips.Active'] = '2';
     infoError = new Error('Redis unavailable');
-    await refresh();
+    const failingRefresh = refresh();
+    assert.equal(refresh(), failingRefresh);
+    await failingRefresh;
     assert.equal(errors.length, 1);
     assert.equal(errors[0][1], infoError);
     await handler({}, response);
