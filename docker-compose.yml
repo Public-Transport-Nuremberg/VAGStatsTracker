@@ -1,22 +1,24 @@
 services:
-  keydb:
-    image: eqalpha/keydb:latest
-    container_name: VAGStats-KeyDB
+  valkey:
+    image: valkey/valkey:8.1-alpine
+    container_name: VAGStats-Valkey
     ports:
       - "6379:6379"
     volumes:
-      - keydb_data:/data
-    command: ["keydb-server", "/etc/keydb/keydb.conf", "--protected-mode", "no"]
+      - valkey_data:/data
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in the repository root .env or shell}
+    command: ["valkey-server", "--dir", "/data", "--save", "60 1", "--requirepass", "${REDIS_PASSWORD:?Set REDIS_PASSWORD in the repository root .env or shell}"]
     ulimits:
       core:
         soft: 0
         hard: 0
     healthcheck:
-      test: ["CMD", "keydb-cli", "ping"]
+      test: ["CMD-SHELL", "valkey-cli --raw ping | grep -qx PONG"]
       interval: 10s
       timeout: 5s
       retries: 5
     restart: always
 
 volumes:
-  keydb_data:
+  valkey_data:
