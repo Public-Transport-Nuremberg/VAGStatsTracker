@@ -10,6 +10,10 @@ const { writeNewDatapoint, recordKnownTripStops, ScheduleJob, delTripKey, errorE
 
 const { insertOrUpdateFahrtEntry, insertOrUpdateHaltestelle } = require('@lib/clickhouse');
 
+const delaySeconds = (actual, planned) => actual && planned
+    ? Math.floor((new Date(actual) - new Date(planned)) / 1000)
+    : null;
+
 const queueData = {
     port: process.env.REDIS_PORT || 6379,
     host: process.env.REDIS_HOST || "127.0.0.1",
@@ -60,8 +64,8 @@ const worker = new Worker('q:trips', async (job) => {
         const dbInsertPromises = unProcessedStopsList.map((stop) => {
             const stopObject = Fahrtverlauf.find((obj) => obj.VGNKennung === stop);
             process.log.warn(`Inserting fahrt ${Fahrtnummer} (${Produkt}) stop ${stopObject.Haltestellenname} into the database...`);
-            const AnkunftszeitVerspätung = stopObject.AnkunftszeitIst ? Math.floor((new Date(stopObject.AnkunftszeitIst) - new Date(stopObject.AnkunftszeitSoll)) / 1000) : 0;
-            const AbfahrtszeitVerspätung = stopObject.AbfahrtszeitIst ? Math.floor((new Date(stopObject.AbfahrtszeitIst) - new Date(stopObject.AbfahrtszeitSoll)) / 1000) : 0;
+            const AnkunftszeitVerspätung = delaySeconds(stopObject.AnkunftszeitIst, stopObject.AnkunftszeitSoll);
+            const AbfahrtszeitVerspätung = delaySeconds(stopObject.AbfahrtszeitIst, stopObject.AbfahrtszeitSoll);
             return insertOrUpdateFahrtEntry(Fahrtnummer, Betriebstag, Produkt, stopObject.VGNKennung, stopObject.Haltepunkt, stopObject.Richtungstext, stopObject.AnkunftszeitSoll, AnkunftszeitVerspätung, stopObject.AbfahrtszeitSoll, AbfahrtszeitVerspätung);
         });
 
@@ -78,8 +82,8 @@ const worker = new Worker('q:trips', async (job) => {
                         process.log.warn(`Could not find stop ${stopObject.VGNKennung} in the database, trying to insert it now...`);
                         await insertOrUpdateHaltestelle(stopObject.VGNKennung, stopObject.VAGKennung, stopObject.Haltestellenname, stopObject.Latitude, stopObject.Longitude, Produkt);
                         // Insert the trip again... now that we actualy HAVE it.
-                        const AnkunftszeitVerspätung = stopObject.AnkunftszeitIst ? Math.floor((new Date(stopObject.AnkunftszeitIst) - new Date(stopObject.AnkunftszeitSoll)) / 1000) : 0;
-                        const AbfahrtszeitVerspätung = stopObject.AbfahrtszeitIst ? Math.floor((new Date(stopObject.AbfahrtszeitIst) - new Date(stopObject.AbfahrtszeitSoll)) / 1000) : 0;
+                        const AnkunftszeitVerspätung = delaySeconds(stopObject.AnkunftszeitIst, stopObject.AnkunftszeitSoll);
+                        const AbfahrtszeitVerspätung = delaySeconds(stopObject.AbfahrtszeitIst, stopObject.AbfahrtszeitSoll);
                         await insertOrUpdateFahrtEntry(Fahrtnummer, Betriebstag, Produkt, stopObject.VGNKennung, stopObject.Haltepunkt, stopObject.Richtungstext, stopObject.AnkunftszeitSoll, AnkunftszeitVerspätung, stopObject.AbfahrtszeitSoll, AbfahrtszeitVerspätung);
                         continue;
                     } catch (error) {

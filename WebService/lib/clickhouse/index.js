@@ -1,4 +1,5 @@
 const { createClient } = require('@clickhouse/client');
+const departureHistoryQueries = require('./departure_history');
 
 const client = createClient({
   url: `http://${process.env.CH_HOST}:${process.env.CH_PORT || 8123}`,
@@ -658,6 +659,10 @@ const observe = {
 }
 
 module.exports = {
+  departureHistory: {
+    list: (options) => departureHistoryQueries.listDepartures(client, options),
+    statistics: (options) => departureHistoryQueries.getStatistics(client, options),
+  },
   views,
   heatmap,
   haltestellen,

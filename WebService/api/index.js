@@ -54,6 +54,7 @@ fs.readdir("./api", function (err, filenames) {
         if (!PluginRequirementsFailed) {
           plugins.push({ route: `/${name}`, name: iimport.PluginName, version: iimport.PluginVersion, author: iimport.PluginAuthor || "", docs: iimport.PluginDocs || ""})
           router.use(`/${name}`, iimport.router);
+          for (const alias of iimport.PluginRouteAliases || []) router.use(alias, iimport.router);
           process.log.system(`Loaded API Plugin ${iimport.PluginName}@${iimport.PluginVersion}`);
         } else {
           process.log.error(`API Plugin ${filenames[i].slice(0, filenames[i].length - 3)}} requires following plugins [${iimport.PluginRequirements}] and at least one is missing!`);

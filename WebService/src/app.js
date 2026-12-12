@@ -160,6 +160,7 @@ app.get('/heatmap', (req, res) => sendHtml(res, 'heatmap.html'));
 app.get('/histogram', (req, res) => sendHtml(res, 'histogram.html'));
 app.get('/linestats', (req, res) => sendHtml(res, 'linestats.html'));
 app.get('/departures', (req, res) => sendHtml(res, 'departures.html'));
+app.get('/departures/history', (req, res) => sendHtml(res, 'departure-history.html'));
 app.get('/router', (req, res) => sendHtml(res, 'router.html'));
 app.get('/vehicleHistory/*', (req, res) => sendHtml(res, 'vehicleHistory.html'));
 app.get('/vehicleHistoryGPS/*', (req, res) => sendHtml(res, 'vehicleHistoryGPS.html'));

@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="de">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Historische Abfahrten – VAG Stats</title>
+    <link rel="stylesheet" href="/dist/css/tailwind.css" />
+    <script defer src="/dist/js/departure-history.js?v=<%= commitId %>"></script>
+  </head>
+  <body class="vag-page">
+    <main class="vag-shell">
+      <header class="vag-header">
+        <div>
+          <h1 class="vag-title">Historische Abfahrten</h1>
+          <p class="vag-subtitle">Abfahrten und Pünktlichkeit aus dem Archiv für eine Haltestelle.</p>
+        </div>
+        <nav class="flex flex-wrap gap-2" aria-label="Abfahrten">
+          <a class="vag-button-secondary" href="/departures">Live-Abfahrten</a>
+          <a class="vag-button-secondary" href="/">Startseite</a>
+        </nav>
+      </header>
+
+      <form id="historyFilter" class="vag-control-bar">
+        <div class="vag-field relative flex-1">
+          <label class="vag-label" for="historyStop">Haltestelle</label>
+          <input id="historyStop" class="vag-input w-full" type="search" autocomplete="off" placeholder="Name oder VGN-Kennung" aria-controls="historySuggestions" required />
+          <div id="historySuggestions" class="absolute left-0 right-0 top-full z-20 mt-1 max-h-80 overflow-auto rounded-md border border-slate-200 bg-white shadow-panel" hidden></div>
+        </div>
+        <div class="vag-field">
+          <label class="vag-label" for="historyFrom">Von</label>
+          <input id="historyFrom" class="vag-input" type="date" required />
+        </div>
+        <div class="vag-field">
+          <label class="vag-label" for="historyTo">Bis einschließlich</label>
+          <input id="historyTo" class="vag-input" type="date" required />
+        </div>
+        <div class="vag-field">
+          <label class="vag-label" for="historyProduct">Verkehrsmittel</label>
+          <select id="historyProduct" class="vag-input">
+            <option value="">Alle</option>
+            <option value="Bus">Bus</option>
+            <option value="Tram">Tram</option>
+            <option value="UBahn">U-Bahn</option>
+            <option value="SBahn">S-Bahn</option>
+            <option value="RBahn">Regionalbahn</option>
+          </select>
+        </div>
+        <div class="vag-field">
+          <label class="vag-label" for="historyLine">Linie</label>
+          <input id="historyLine" class="vag-input w-32" maxlength="16" placeholder="Alle" />
+        </div>
+        <button type="submit" class="vag-button">Abfragen</button>
+      </form>
+
+      <p id="historyStatus" class="mt-3 text-sm text-slate-700" role="status">Haltestelle auswählen und Zeitraum abfragen.</p>
+      <div id="historyResult" class="mt-4 space-y-4" hidden>
+        <h2 id="historyTitle" class="text-xl font-semibold text-slate-950"></h2>
+
+        <section class="vag-panel" aria-labelledby="historyStatsHeading">
+          <h3 id="historyStatsHeading" class="text-lg font-semibold text-slate-950">Pünktlichkeit</h3>
+          <p id="historyStatsStatus" class="text-sm text-slate-600" role="status"></p>
+          <div id="historyStats" class="mt-3" hidden>
+            <dl id="historyMetrics" class="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5"></dl>
+            <p class="mt-3 text-sm leading-6 text-slate-600">Pünktlich heißt 0 bis 3 Minuten später als geplant. P99 ist das 99. Perzentil der archivierten Abfahrtsabweichung. Ältere Archivdaten können fehlende Ist-Zeiten als 0 Sekunden enthalten. Erfasste Ausfälle umfassen nur Fahrten mit einem archivierten Halt.</p>
+            <details class="mt-3 border-t border-slate-200 pt-3">
+              <summary class="cursor-pointer text-sm font-semibold">Nach Verkehrsmittel und Linie</summary>
+              <div id="historyByLine" class="mt-2 overflow-x-auto"></div>
+            </details>
+            <details class="mt-3 border-t border-slate-200 pt-3">
+              <summary class="cursor-pointer text-sm font-semibold">Nach Stunde (Ortszeit)</summary>
+              <div id="historyByHour" class="mt-2 overflow-x-auto"></div>
+            </details>
+          </div>
+        </section>
+
+        <section class="vag-card" aria-labelledby="historyBoardHeading">
+          <div class="border-b border-slate-200 p-4">
+            <h3 id="historyBoardHeading" class="text-lg font-semibold text-slate-950">Abfahrten</h3>
+            <p id="historyBoardStatus" class="text-sm text-slate-600" role="status"></p>
+          </div>
+          <div id="historyBoard" class="overflow-x-auto" hidden>
+            <table class="w-full text-left text-sm">
+              <thead class="bg-slate-100 text-slate-600">
+                <tr>
+                  <th scope="col" class="px-4 py-3">Soll (Ortszeit)</th>
+                  <th scope="col" class="px-4 py-3">Ist (Ortszeit)</th>
+                  <th scope="col" class="px-4 py-3">Abweichung</th>
+                  <th scope="col" class="px-4 py-3">Linie</th>
+                  <th scope="col" class="px-4 py-3">Richtung</th>
+                  <th scope="col" class="px-4 py-3">Steig</th>
+                </tr>
+              </thead>
+              <tbody id="historyRows" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+          <div id="historyPagination" class="border-t border-slate-200 p-4" hidden>
+            <button id="historyMore" class="vag-button-secondary" type="button">Weitere Abfahrten laden</button>
+          </div>
+        </section>
+      </div>
+    </main>
+    <footer class="vag-footer">
+      <p><%= appName %>@<%= commitId %> <a href="https://github.com/Public-Transport-Nuremberg/VAGStatsTracker">Source</a> <a href="/legal/legal">Imprint</a></p>
+    </footer>
+  </body>
+</html>

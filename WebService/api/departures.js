@@ -4,6 +4,8 @@ const Joi = require('joi');
 const { openvgn } = require('oepnv-nuremberg');
 const { StopObjectStore } = require('@lib/haltestellen_cache');
 const { traceVgnClient } = require('@lib/api_trace');
+const { departureHistory } = require('@lib/clickhouse');
+const { getDepartureHistory, getStationStatistics, sendJson } = require('@lib/departure_history');
 const router = new express.Router();
 
 const vgn = traceVgnClient(new openvgn());
@@ -140,6 +142,23 @@ const getStationDepartures = async (value) => {
 router.get('/station', limiter(), async (req, res) => {
     const value = await stationSchema.validateAsync(req.query);
     res.json(await getStationDepartures(value));
+});
+
+router.get('/history', limiter(), async (req, res) => {
+    const { station, departures, metadata } = await getDepartureHistory(departureHistory, StopObjectStore, req.query);
+    sendJson(res, {
+        Stop: station.Haltestellenname,
+        VAGID: station.VAGKennung,
+        VGNID: station.VGNKennung,
+        Station: station,
+        Departures: withFeatureData(departures),
+        Sonderinformationen: [],
+        Meta: metadata,
+    });
+});
+
+router.get('/history/statistics', limiter(), async (req, res) => {
+    sendJson(res, await getStationStatistics(departureHistory, StopObjectStore, req.query));
 });
 
 router.get('/closest', limiter(), async (req, res) => {
