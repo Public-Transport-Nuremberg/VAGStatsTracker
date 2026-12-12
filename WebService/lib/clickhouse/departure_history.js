@@ -49,9 +49,10 @@ const query = async (client, options, sql, extraParams = {}) => {
 
 const listDepartures = (client, options) => query(client, options, `
     SELECT * FROM (${archivedDepartures})
-    ORDER BY scheduled DESC, serviceDate DESC, trip DESC, product DESC
+    ORDER BY toInt64(scheduled) + if({sortActual:UInt8} = 1 AND cancelled = 0, coalesce(delay, 0), 0) DESC,
+             scheduled DESC, serviceDate DESC, trip DESC, product DESC
     LIMIT {limit:UInt32} OFFSET {offset:UInt32}
-`, { limit: options.limit + 1, offset: options.offset });
+`, { limit: options.limit + 1, offset: options.offset, sortActual: Number(options.sort === 'actual') });
 
 const getStatistics = async (client, options) => {
     const rows = await query(client, options, `
@@ -72,10 +73,12 @@ const getStatistics = async (client, options) => {
                    toHour(toDateTime(assumeNotNull(scheduled), 'Europe/Berlin')) AS hour
             FROM (${archivedDepartures})
         )
-        GROUP BY GROUPING SETS ((), (product, line), (hour))
+        GROUP BY GROUPING SETS ((), (product, line), (hour), (product, line, hour))
         ORDER BY groupingMask DESC, product, line, hour
     `);
 
+    const onTimePercentage = (row) => row.samples ? row.onTime / row.samples * 100 : null;
+    const identifyLine = (row) => ({ product: PRODUCT_NAMES[row.product] ?? 'Unknown', line: row.line || null });
     const summarize = (row) => ({
         departures: row.total,
         knownCancellations: row.cancelledCount,
@@ -85,7 +88,7 @@ const getStatistics = async (client, options) => {
         onTime: row.onTime,
         late: row.late,
         atLeastTenMinutesLate: row.atLeastTenMinutesLate,
-        onTimePercentage: row.samples ? row.onTime / row.samples * 100 : null,
+        onTimePercentage: onTimePercentage(row),
         delaySeconds: {
             min: row.samples ? row.minimum : null,
             max: row.samples ? row.maximum : null,
@@ -102,9 +105,12 @@ const getStatistics = async (client, options) => {
             early: 0, onTime: 0, late: 0, atLeastTenMinutesLate: 0,
         }),
         byLine: rows.filter(row => row.groupingMask === 1).map(row => ({
-            product: PRODUCT_NAMES[row.product] ?? 'Unknown', line: row.line || null, ...summarize(row),
+            ...identifyLine(row), ...summarize(row),
         })),
         byHour: rows.filter(row => row.groupingMask === 6).map(row => ({ hour: row.hour, ...summarize(row) })),
+        byLineHour: rows.filter(row => row.groupingMask === 0).map(row => ({
+            ...identifyLine(row), hour: row.hour, delaySamples: row.samples, onTimePercentage: onTimePercentage(row),
+        })),
     };
 };
 

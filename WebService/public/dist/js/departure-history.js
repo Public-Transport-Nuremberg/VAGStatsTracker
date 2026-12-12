@@ -1,32 +1,33 @@
 (() => {
+    const { lineBadge, formatPlatform, featureBadges } = window.departurePresentation;
     const get = id => document.getElementById(id);
     const form = get('historyFilter');
     const stopInput = get('historyStop');
     const suggestions = get('historySuggestions');
-    const from = get('historyFrom');
     const to = get('historyTo');
     const rows = get('historyRows');
-    const status = get('historyStatus');
     const boardStatus = get('historyBoardStatus');
     const statsStatus = get('historyStatsStatus');
-    const more = get('historyMore');
+    const pagination = get('historyPagination');
+    const retry = get('historyRetry');
+    const chartButton = get('historyOpenChart');
+    const dialog = get('historyChartDialog');
     const api = '/api/v1/departures/history';
     const timeZone = 'Europe/Berlin';
-    const dateTime = new Intl.DateTimeFormat('de-DE', { timeZone, dateStyle: 'short', timeStyle: 'medium' });
+    const date = new Intl.DateTimeFormat('de-DE', { timeZone, dateStyle: 'short' });
+    const time = new Intl.DateTimeFormat('de-DE', { timeZone, hour: '2-digit', minute: '2-digit' });
     const calendar = new Intl.DateTimeFormat('sv-SE', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' });
-    const number = new Intl.NumberFormat('de-DE');
     const percentage = new Intl.NumberFormat('de-DE', { style: 'percent', maximumFractionDigits: 1 });
     const products = { UBahn: 'U-Bahn', Tram: 'Tram', Bus: 'Bus', SBahn: 'S-Bahn', RBahn: 'Regionalbahn' };
     const addDays = (date, days) => new Date(Date.parse(date) + days * 86400000).toISOString().slice(0, 10);
     const today = calendar.format(new Date());
-    from.max = to.max = today;
-    from.value = addDays(today, -6);
-    to.value = today;
+    to.value = to.max = today;
 
     let station;
     let searchTimer;
     let searchRequest;
     let activeRequest;
+    let chart;
 
     const element = (tag, value, className = '') => {
         const node = document.createElement(tag);
@@ -81,6 +82,7 @@
                         stopInput.setCustomValidity('');
                         closeSuggestions();
                         stopInput.focus();
+                        form.requestSubmit();
                     });
                     return button;
                 }));
@@ -110,78 +112,125 @@
         const absolute = Math.abs(rounded);
         const sign = rounded < 0 ? '−' : rounded > 0 ? '+' : '';
         const minutes = Math.floor(absolute / 60);
-        return minutes ? `${sign}${minutes} min ${absolute % 60} s` : `${sign}${absolute} s`;
+        const remainder = absolute % 60;
+        if (!minutes) return `${sign}${remainder} s`;
+        return remainder && minutes < 60
+            ? `${sign}${minutes}:${String(remainder).padStart(2, '0')} min`
+            : `${sign}${minutes} min`;
     };
     const formatRate = value => value == null ? '–' : percentage.format(value / 100);
-    const formatTime = timestamp => timestamp ? dateTime.format(new Date(timestamp)) : '–';
+
+    const lineCell = (tag, line, product) => {
+        const cell = element(tag, '', 'px-2 py-2 sm:px-4');
+        cell.innerHTML = lineBadge({ Linienname: line, Produkt: product }, true);
+        return cell;
+    };
 
     const departureRow = departure => {
-        const row = element('tr');
-        const values = [
-            formatTime(departure.AbfahrtszeitSoll),
-            formatTime(departure.AbfahrtszeitIst),
-            departure.FaelltAus ? 'Ausfall erfasst' : formatDelay(departure.Verspätung),
-            [products[departure.Produkt], departure.Linienname].filter(Boolean).join(' ') || '–',
-            departure.Richtungstext,
-            departure.HaltesteigText,
-        ];
-        values.forEach((value, index) => {
-            const style = index === 2 && (departure.FaelltAus || departure.Verspätung > 180) ? ' font-semibold text-vag-red' : '';
-            row.append(element('td', value, `whitespace-nowrap px-4 py-3${style}`));
-        });
+        const row = document.createElement('tr');
+        const shownTime = new Date(departure.AbfahrtszeitIst || departure.AbfahrtszeitSoll);
+        const plannedTime = time.format(new Date(departure.AbfahrtszeitSoll));
+        const when = element('td', '', 'px-2 py-2 sm:px-4');
+        const clock = element('span', time.format(shownTime), 'block font-semibold leading-tight text-slate-950 sm:text-base');
+        clock.title = `Soll ${plannedTime}`;
+        const delay = departure.Verspätung;
+        const deviation = departure.FaelltAus ? 'Ausfall' : delay == null ? 'Sollzeit' : formatDelay(delay);
+        const delayColor = departure.FaelltAus || delay > 0 ? 'text-vag-red' : delay < 0 ? 'text-vag-green' : 'text-slate-500';
+        when.append(clock, element('span', date.format(shownTime), 'block text-xs leading-tight text-slate-500'),
+            element('span', deviation, `block whitespace-nowrap text-xs font-medium leading-tight ${delayColor}`));
+
+        const destination = element('td', '', 'px-2 py-2 sm:px-4');
+        const destinationText = departure.Richtungstext || departure.Richtung;
+        const direction = element('span', destinationText, 'block truncate font-medium text-slate-950');
+        if (destinationText) direction.title = destinationText;
+        destination.append(direction,
+            element('span', `Fahrt ${departure.Fahrtnummer ?? '–'}`, 'block truncate font-mono text-xs text-vag-blue'));
+        const platform = element('td', formatPlatform(departure.HaltesteigText || departure.Haltepunkt, '–'),
+            'px-2 py-2 text-right text-slate-700 sm:px-4');
+        const vehicle = element('td', '', 'hidden px-4 py-2 sm:table-cell');
+        vehicle.append(element('span', departure.Fahrzeugnummer, 'block font-mono text-xs text-slate-600'));
+        const badges = featureBadges(departure);
+        if (badges) {
+            const icons = element('span', '', 'mt-1 flex flex-wrap gap-1');
+            icons.innerHTML = badges;
+            vehicle.append(icons);
+        }
+        row.append(when, lineCell('td', departure.Linienname, departure.Produkt), destination, platform, vehicle);
         return row;
     };
 
-    const breakdown = (target, groups, label, name) => {
-        const table = element('table', '', 'w-full text-left text-sm');
-        const heading = table.createTHead().insertRow();
-        [label, 'Abfahrten', 'Zeitwerte', 'Pünktlich', 'Ø Abweichung', 'P99'].forEach(value => {
-            const cell = element('th', value, 'whitespace-nowrap bg-slate-100 px-3 py-2');
-            cell.scope = 'col';
-            heading.append(cell);
-        });
-        const body = table.createTBody();
-        groups.forEach(group => {
-            const row = body.insertRow();
-            [name(group), number.format(group.departures), number.format(group.delaySamples),
-                formatRate(group.onTimePercentage), formatDelay(group.delaySeconds.mean),
-                formatDelay(group.delaySeconds.p99)].forEach(value => {
-                row.append(element('td', value, 'whitespace-nowrap border-b border-slate-100 px-3 py-2'));
-            });
-        });
-        target.replaceChildren(table);
+    const setStatsStatus = (message) => {
+        statsStatus.textContent = message;
+        statsStatus.hidden = !message;
     };
 
-    const renderStatistics = (data) => {
-        const stats = data.overall;
-        if (!stats.departures) {
-            statsStatus.textContent = 'Für diese Auswahl liegen keine archivierten Abfahrten vor.';
+    const renderStatistics = (data, query) => {
+        if (!data.byLine.length) {
+            setStatsStatus('Keine Statistik für diese Woche.');
             return;
         }
-        statsStatus.textContent = `${number.format(stats.delaySamples)} Zeitwerte aus ${number.format(stats.departures)} archivierten Abfahrten`;
-        const delay = stats.delaySeconds;
-        const metrics = [
-            ['Pünktlich', formatRate(stats.onTimePercentage)], ['Ø Abweichung', formatDelay(delay.mean)],
-            ['Median (P50)', formatDelay(delay.p50)], ['P90', formatDelay(delay.p90)],
-            ['P95', formatDelay(delay.p95)], ['P99', formatDelay(delay.p99)],
-            ['Früheste Abweichung', formatDelay(delay.min)], ['Größte Abweichung', formatDelay(delay.max)],
-            ['Zu früh', number.format(stats.early)], ['Über 3 min zu spät', number.format(stats.late)],
-            ['Mind. 10 min zu spät', number.format(stats.atLeastTenMinutesLate)],
-            ['Ohne Ist-Zeit', number.format(stats.unknownDelay)], ['Erfasste Ausfälle', number.format(stats.knownCancellations)],
-        ];
-        get('historyMetrics').replaceChildren(...metrics.map(([label, value]) => {
-            const card = element('div', '', 'rounded-md border border-slate-200 bg-slate-50 p-3');
-            card.append(element('dt', label, 'text-xs text-slate-600'), element('dd', value, 'mt-1 text-lg font-semibold text-slate-950'));
-            return card;
+        const lines = [...data.byLine].sort((a, b) => (a.line || '').localeCompare(b.line || '', 'de', { numeric: true }));
+        get('historyByLine').replaceChildren(...lines.map(group => {
+            const row = document.createElement('tr');
+            const line = lineCell('th', group.line, group.product);
+            line.scope = 'row';
+            const values = [
+                formatRate(group.onTimePercentage), formatDelay(group.delaySeconds.p50), formatDelay(group.delaySeconds.max),
+            ];
+            row.append(line, ...values.map(value =>
+                element('td', value, 'whitespace-nowrap px-2 py-2 text-right tabular-nums sm:px-4')));
+            return row;
         }));
-        breakdown(get('historyByLine'), data.byLine, 'Linie', group => [products[group.product], group.line].filter(Boolean).join(' ') || 'Unbekannt');
-        breakdown(get('historyByHour'), data.byHour, 'Stunde', group => `${String(group.hour).padStart(2, '0')}:00`);
+        query.hourly = data.byLineHour;
+        chartButton.disabled = !query.hourly.some(group => group.delaySamples > 0);
+        setStatsStatus('');
         get('historyStats').hidden = false;
     };
 
+    chartButton.addEventListener('click', () => {
+        const lines = new Map();
+        for (const point of activeRequest.hourly) {
+            if (!point.delaySamples) continue;
+            const key = JSON.stringify([point.product, point.line]);
+            if (!lines.has(key)) {
+                const color = `hsl(${(213 + lines.size * 137.508) % 360}, 72%, 38%)`;
+                lines.set(key, {
+                    label: [products[point.product], point.line].filter(Boolean).join(' ') || 'Unbekannte Linie',
+                    borderColor: color, backgroundColor: color, data: Array(24).fill(null), pointRadius: 2,
+                });
+            }
+            lines.get(key).data[point.hour] = point.onTimePercentage;
+        }
+        dialog.showModal();
+        chart = new window.Chart(get('historyChart'), {
+            type: 'line',
+            data: {
+                labels: Array.from({ length: 24 }, (_, hour) => `${String(hour).padStart(2, '0')}:00`),
+                datasets: Array.from(lines.values()),
+            },
+            options: {
+                animation: false,
+                maintainAspectRatio: false,
+                interaction: { mode: 'index', intersect: false },
+                scales: { y: { min: 0, max: 100, ticks: { callback: value => `${value} %` } } },
+                plugins: {
+                    tooltip: { callbacks: { label: item => `${item.dataset.label} · ${formatRate(item.parsed.y)}` } },
+                },
+            },
+        });
+    });
+    dialog.addEventListener('close', () => chart?.destroy());
+
+    const pageObserver = new IntersectionObserver(([entry]) => {
+        if (entry.isIntersecting) void loadPage(activeRequest);
+    }, { rootMargin: '0px 0px 240px' });
+
     const loadPage = async (query) => {
-        more.disabled = true;
-        boardStatus.textContent = query.offset ? 'Weitere Abfahrten werden geladen …' : 'Abfahrten werden geladen …';
+        if (!query || query.loading || query.offset === null) return;
+        query.loading = true;
+        pageObserver.unobserve(pagination);
+        retry.hidden = true;
+        boardStatus.textContent = query.offset ? 'Ältere Abfahrten werden geladen …' : 'Abfahrten werden geladen …';
         try {
             const params = new URLSearchParams(query.params);
             params.set('LimitCount', '50');
@@ -193,19 +242,23 @@
                 query.params.set('To', data.Meta.To);
             }
             rows.append(...data.Departures.map(departureRow));
-            const total = rows.childElementCount;
-            get('historyBoard').hidden = total === 0;
-            boardStatus.textContent = total ? `${number.format(total)} geladene Abfahrten · neueste zuerst` : 'Keine archivierten Abfahrten gefunden.';
+            const hasDepartures = rows.childElementCount > 0;
+            get('historyBoard').hidden = !hasDepartures;
             query.offset = data.Meta.NextOffset;
-            get('historyPagination').hidden = query.offset === null;
+            boardStatus.textContent = !hasDepartures ? 'Keine Abfahrten in diesem Zeitraum.' :
+                query.offset === null ? 'Alle Abfahrten für diesen Zeitraum geladen.' : '';
+            if (query.offset !== null) pageObserver.observe(pagination);
         } catch (error) {
-            if (activeRequest === query) boardStatus.textContent = error.message;
+            if (activeRequest === query) {
+                boardStatus.textContent = error.message;
+                retry.hidden = false;
+            }
         } finally {
-            if (activeRequest === query) more.disabled = false;
+            query.loading = false;
         }
     };
 
-    more.addEventListener('click', () => loadPage(activeRequest));
+    retry.addEventListener('click', () => loadPage(activeRequest));
     form.addEventListener('submit', async event => {
         event.preventDefault();
         closeSuggestions();
@@ -215,34 +268,30 @@
             stopInput.reportValidity();
             return;
         }
-        const days = (Date.parse(to.value) - Date.parse(from.value)) / 86400000 + 1;
-        if (days < 1 || days > 31) {
-            status.textContent = 'Wähle einen Zeitraum von 1 bis 31 Tagen.';
-            return;
-        }
         activeRequest?.controller.abort();
-        const params = new URLSearchParams({ VGNKennung: stopId, From: from.value, To: addDays(to.value, 1) });
-        const product = get('historyProduct').value;
-        const line = get('historyLine').value.trim();
-        if (product) params.set('Product', product);
-        if (line) params.set('Line', line);
+        pageObserver.unobserve(pagination);
+        const from = addDays(to.value, -6);
+        const params = new URLSearchParams({ VGNKennung: stopId, From: from, To: addDays(to.value, 1) });
         // Freeze today's cutoff so both requests and subsequent pages use the same interval.
         if (to.value === today) params.set('To', new Date().toISOString());
-        const query = { params, controller: new AbortController(), offset: 0 };
+        const departuresParams = new URLSearchParams(params);
+        departuresParams.set('Sort', 'actual');
+        const query = { params: departuresParams, controller: new AbortController(), offset: 0 };
         activeRequest = query;
         rows.replaceChildren();
         get('historyTitle').textContent = station?.Haltestellenname || `VGN ${stopId}`;
-        get('historyBoard').hidden = get('historyPagination').hidden = get('historyStats').hidden = true;
+        get('historyBoard').hidden = get('historyStats').hidden = true;
         get('historyResult').hidden = false;
-        status.textContent = `${from.value.split('-').reverse().join('.')} bis ${to.value.split('-').reverse().join('.')} · Ortszeit Nürnberg`;
-        statsStatus.textContent = 'Statistik wird berechnet …';
+        get('historyPeriod').textContent = `${from.split('-').reverse().join('.')} bis ${to.value.split('-').reverse().join('.')}`;
+        chartButton.disabled = true;
+        setStatsStatus('Statistik wird geladen …');
 
         void loadPage(query);
         try {
             const data = await request(`${api}/statistics?${params}`, query.controller.signal);
-            if (activeRequest === query) renderStatistics(data);
+            if (activeRequest === query) renderStatistics(data, query);
         } catch (error) {
-            if (activeRequest === query) statsStatus.textContent = error.message;
+            if (activeRequest === query) setStatsStatus(error.message);
         }
     });
 })();

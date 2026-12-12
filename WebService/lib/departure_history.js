@@ -21,12 +21,13 @@ const options = {
 const stationSchema = Joi.object(options).xor('VGNKennung', 'VAGKennung')
     .and('From', 'To').without('From', ['TimeSpan', 'TimeDelay']);
 const departuresSchema = stationSchema.append({
+    Sort: Joi.string().valid('scheduled', 'actual').default('scheduled'),
     LimitCount: Joi.number().integer().min(1).max(100).default(30),
     Offset: Joi.number().integer().min(0).max(1000000).default(0),
 });
 
 const httpError = (status, message) => Object.assign(new Error(message), { status });
-const queryKeys = new Map([...Object.keys(options), 'LimitCount', 'Offset'].map(key => [key.toLowerCase(), key]));
+const queryKeys = new Map([...Object.keys(options), 'LimitCount', 'Offset', 'Sort'].map(key => [key.toLowerCase(), key]));
 
 const parseBoundary = (input) => {
     const date = input.slice(0, 10);
@@ -67,7 +68,7 @@ const getOptions = (query, list = false, pathOptions = {}) => {
 
     return {
         vgnId: value.VGNKennung, vagId: value.VAGKennung, products, line: value.Line,
-        now, from, to, limit: value.LimitCount, offset: value.Offset,
+        now, from, to, limit: value.LimitCount, offset: value.Offset, sort: value.Sort,
     };
 };
 

@@ -86,7 +86,9 @@ test('ClickHouse deduplicates archived stops, keeps overnight trips and excludes
             const departures = await listDepartures(client, options);
             assert.deepEqual(departures.map(row => row.trip), [4, 3, 2, 1]);
             assert.equal(departures.at(-1).delay, -15);
-            const { overall, byLine, byHour } = await getStatistics(client, options);
+            const actualOrder = await listDepartures(client, { ...options, sort: 'actual' });
+            assert.deepEqual(actualOrder.map(row => row.trip), [4, 2, 3, 1]);
+            const { overall, byLine, byHour, byLineHour } = await getStatistics(client, options);
             assert.equal(overall.departures, 4);
             assert.equal(overall.knownCancellations, 1);
             assert.equal(overall.unknownDelay, 1);
@@ -96,6 +98,7 @@ test('ClickHouse deduplicates archived stops, keeps overnight trips and excludes
             assert.equal(overall.delaySeconds.p99, 600);
             assert.equal(byLine[0].line, '6');
             assert.equal(byHour[0].hour, 1);
+            assert.deepEqual(byLineHour, [{ line: '6', product: 'Tram', hour: 1, delaySamples: 2, onTimePercentage: 0 }]);
             const unfiltered = await getStatistics(client, { ...options, products: [], line: '' });
             assert.equal(unfiltered.overall.onTime, 1);
             const empty = await getStatistics(client, { ...options, stop: 705 });

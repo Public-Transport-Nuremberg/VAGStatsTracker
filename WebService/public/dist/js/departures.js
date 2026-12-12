@@ -1,3 +1,5 @@
+const { escapeHTML, lineBadge, formatPlatform, featureBadges } = window.departurePresentation;
+
 const state = {
 	selectedStation: null,
 	lastSuggestions: [],
@@ -11,14 +13,6 @@ const state = {
 };
 
 const PAGE_SIZE = 30;
-
-const escapeHTML = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
-	"&": "&amp;",
-	"<": "&lt;",
-	">": "&gt;",
-	'"': "&quot;",
-	"'": "&#39;",
-}[char]));
 
 const elements = {
 	search: document.getElementById("stationSearch"),
@@ -55,17 +49,6 @@ const debounce = (fn, wait) => {
 	};
 };
 
-const lineColor = (departure) => {
-	if (departure.Produkt === "UBahn") {
-		if (departure.Linienname === "U1") return "#005CA9";
-		if (departure.Linienname === "U2") return "#E3000B";
-		return "#008A4B";
-	}
-	if (departure.Produkt === "Tram") return "#7C3AED";
-	if (departure.Produkt === "Bus") return "#E3000B";
-	return "#111827";
-};
-
 const formatTime = (value) => {
 	const date = new Date(value);
 	if (Number.isNaN(date.getTime())) return "-";
@@ -82,51 +65,11 @@ const formatDelay = (departure) => {
 	return `<span class="${color} font-semibold">${minutes > 0 ? "+" : ""}${minutes}</span>`;
 };
 
-const formatPlatform = (value, fallback = "-") => {
-	const platform = String(value ?? "").trim();
-	if (!platform) return fallback;
-	if (platform.includes(":")) return platform.split(":").pop() || fallback;
-	return platform;
-};
-
 const formatDistance = (meters) => {
 	const value = Number(meters);
 	if (!Number.isFinite(value)) return "-";
 	if (value >= 1000) return `${(value / 1000).toFixed(1)} km`;
 	return `${Math.round(value)} m`;
-};
-
-const badge = (label, title, tone = "slate") => {
-	const tones = {
-		blue: "border-blue-200 bg-blue-50 text-vag-blue",
-		green: "border-green-200 bg-green-50 text-vag-green",
-		red: "border-red-200 bg-red-50 text-vag-red",
-		slate: "border-slate-200 bg-slate-100 text-slate-700",
-	};
-	return `<span class="inline-flex h-6 min-w-6 items-center justify-center rounded-md border px-1.5 text-xs font-semibold ${tones[tone] || tones.slate}" title="${escapeHTML(title || label)}">${label}</span>`;
-};
-
-const featureEmojis = {
-	Klimatisierung: "❄️",
-	Rollstuhlplaetze: "♿",
-	Gas: "⛽",
-	Diesel: "⛽️",
-	CNG: "🍃",
-	Elektro: "🔋",
-};
-
-const featureBadges = (departure) => {
-	const features = departure.FeatureData || {};
-	const badges = [];
-
-	if (features.airConditioning) badges.push(badge(featureEmojis.Klimatisierung, `Klimatisierung: ${features.airConditioning}`, features.airConditioning === "ohne" ? "slate" : "blue"));
-	if (features.fuelType && featureEmojis[features.fuelType]) badges.push(badge(featureEmojis[features.fuelType], `Kraftstoffart: ${features.fuelType}`, features.fuelType === "Elektro" || features.fuelType === "CNG" ? "green" : "slate"));
-	if (features.wheelchairSpaces !== null && features.wheelchairSpaces !== undefined) badges.push(badge(featureEmojis.Rollstuhlplaetze, `${features.wheelchairSpaces} Rollstuhlplätze`, Number(features.wheelchairSpaces) > 0 ? "green" : "red"));
-	if (features.accessibleDoors) badges.push(badge("↕", `${features.accessibleDoors} Türen mit Aufstellfläche`, "green"));
-	if (features.vehicleInfo === "Langzug" || features.vehicleInfo === "Kurzzug") badges.push(badge(escapeHTML(features.vehicleInfo), "Zuglänge", "slate"));
-	if (!badges.length && features.vehicleInfo) badges.push(badge("i", features.vehicleInfo));
-
-	return badges.join("");
 };
 
 const getDepartureKey = (departure) => [
@@ -211,7 +154,7 @@ const departureRowsHTML = (departures) => departures.map((departure) => {
 			<span class="block text-[11px] leading-tight text-slate-500">${formatDelay(departure)}</span>
 		</td>
 		<td class="sm:table-cell sm:px-4 sm:py-3">
-			<span class="inline-flex min-w-10 items-center justify-center rounded-md px-1.5 py-1 text-xs font-bold text-white sm:text-sm" style="background:${lineColor(departure)}">${escapeHTML(departure.Linienname || "-")}</span>
+			${lineBadge(departure)}
 		</td>
 		<td class="min-w-0 sm:table-cell sm:px-4 sm:py-3">
 			<span class="block truncate text-sm font-medium text-slate-950">${escapeHTML(departure.Richtungstext || departure.Richtung || "-")}</span>

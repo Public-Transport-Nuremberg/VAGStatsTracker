@@ -123,18 +123,18 @@ Avaible at: `/api/v1`
 
 ### Historische Abfahrten und Haltestellenstatistik
 
-Die Seite `/departures/history` zeigt Abfahrten und Kennzahlen für denselben Zeitraum und dieselben Filter.
+Die Seite `/departures/history` zeigt Abfahrten und Linienstatistiken für sieben Kalendertage bis zum gewählten Datum. Standardmäßig endet der Zeitraum heute.
 
 | Endpunkt | Antwort |
 | --- | --- |
 | `GET /api/v1/abfahrten/{netvu}/{haltid}[/{line}]` | PULS-JSON mit `Metadata`, `Abfahrten` und Haltestellendaten. `netvu` ist `vgn` oder `vag`. |
 | `GET /api/v1/departures/history` | Format der bestehenden Abfahrtsseite mit `Station`, `Departures` und `Meta`. Genau eine Kennung als `VGNKennung` oder `VAGKennung` angeben. |
-| `GET /api/v1/departures/history/statistics` | Kennzahlen insgesamt (`overall`), nach Verkehrsmittel und Linie (`byLine`) und nach Soll-Abfahrtsstunde in Nürnberg (`byHour`). Die Haltestellenkennung wird wie bei `/departures/history` übergeben. |
+| `GET /api/v1/departures/history/statistics` | Kennzahlen insgesamt (`overall`), nach Verkehrsmittel und Linie (`byLine`) und nach Soll-Abfahrtsstunde in Nürnberg (`byHour`). `byLineHour` enthält die Pünktlichkeitsquote und die Stichprobengröße pro Linie und Stunde. Die Haltestellenkennung wird wie bei `/departures/history` übergeben. |
 
 - `From` und `To` begrenzen die Soll-Abfahrtszeit (Start inklusive, Ende exklusiv). Sie akzeptieren Zeitstempel mit Offset oder Datumswerte (`YYYY-MM-DD`) um Mitternacht in `Europe/Berlin`. Das Abfragefenster umfasst bis zu 31 Tage. Ein laufender Zeitraum endet spätestens jetzt.
 - Ohne `From` und `To` endet das Fenster `TimeDelay` Minuten vor jetzt (Standard 0) und reicht von dort `TimeSpan` Minuten zurück (Standard 1440).
 - `Line` filtert nach Linienname. `Product` akzeptiert mehrere kommagetrennte Produkte (`Bus,Tram,UBahn,SBahn,RBahn`).
-- Die Abfahrtsliste ist nach Sollzeit absteigend sortiert. `LimitCount` liegt zwischen 1 und 100 (Standard 30). Für die nächste Seite `NextOffset` als `Offset` übergeben und das Antwortfenster `From` und `To` beibehalten.
+- Die Abfahrtsliste ist nach Sollzeit absteigend sortiert. Mit `Sort=actual` sortiert sie nach Istzeit und verwendet bei fehlender Istzeit die Sollzeit. `LimitCount` liegt zwischen 1 und 100 (Standard 30). Für die nächste Seite `NextOffset` als `Offset` übergeben und das Antwortfenster `From` und `To` beibehalten.
 - Die Statistik enthält P50, P90, P95 und P99, Minimum, Maximum und Mittelwert in Sekunden sowie die Anzahl früher, pünktlicher, verspäteter und mindestens 10 Minuten verspäteter Abfahrten. Pünktlich heißt 0 bis einschließlich 180 Sekunden. Der Pünktlichkeitsanteil basiert auf den vorhandenen Zeitwerten ohne bekannte Ausfälle.
 - Ist-Zeit und Verspätung fehlen bei Ausfällen und bei unbekannter Abweichung. Ältere Archivdaten können fehlende Ist-Zeiten als 0 Sekunden enthalten. Die Ausfallzahl umfasst nur eindeutig als ausgefallen markierte Fahrten mit archiviertem Halt. Historische Sonderinformationen, Fahrtart und ursprüngliche Steigtexte wurden nicht gespeichert.
 
