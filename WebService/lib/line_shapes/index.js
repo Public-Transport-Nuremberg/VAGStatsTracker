@@ -33,16 +33,27 @@ function current() {
 
 function schedule() {
     if (process.env.LINE_SHAPE_SCHEDULE === 'false') return;
-    const run = require('node:util').promisify(require('node:child_process').execFile);
+    const { spawn } = require('node:child_process');
+    const { once } = require('node:events');
+    const { createInterface } = require('node:readline');
     let running = false;
     async function rebuild(...args) {
         if (running) return;
         running = true;
         try {
-            const { stderr } = await run(process.execPath, [path.join(__dirname, '../../tools/buildLines.js'), ...args],
-                { windowsHide: true, timeout: 1800000 });
-            if (stderr) process.log.system(`Line rebuild: ${stderr.trim()}`);
-            await refresh();
+            const child = spawn(process.execPath, [path.join(__dirname, '../../tools/buildLines.js'), ...args],
+                { windowsHide: true, timeout: 1800000, stdio: ['ignore', 'ignore', 'pipe'] });
+            const output = createInterface({ input: child.stderr });
+            let lastMessage;
+            output.on('line', line => {
+                lastMessage = line;
+                process.log.system(`Line rebuild: ${line}`);
+            });
+            const [code, signal] = await once(child, 'close');
+            if (code !== 0) throw new Error([signal || `exit code ${code}`, lastMessage].filter(Boolean).join(' - '));
+            const active = await refresh();
+            if (!active) throw new Error('No readable line snapshot after build');
+            process.log.system(`Line snapshot active: ${Object.keys(active.routes).length} lines, generation ${active.generation}`);
         } catch (error) {
             process.log.error(`Line rebuild failed: ${error.message}`);
         } finally {

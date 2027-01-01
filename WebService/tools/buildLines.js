@@ -17,6 +17,7 @@ async function localNetwork() {
     if (cached && Date.now() - cached.mtimeMs < 7 * 86400000) return file;
     const temp = file + '.' + process.pid + '.tmp';
     try {
+        console.error('Downloading OpenStreetMap data for Mittelfranken');
         const response = await fetch('https://download.geofabrik.de/europe/germany/bayern/mittelfranken-latest.osm.pbf',
             { signal: AbortSignal.timeout(240000) });
         if (!response.ok) throw new Error(`OSM HTTP ${response.status}`);
@@ -61,6 +62,7 @@ async function build(client, binary) {
     const days = 7;
     const asOf = Math.floor(Date.now() / 1000);
     const from = asOf - days * 86400;
+    console.error('Reading bus lines from ClickHouse');
     const listed = await client.query({
         query: `SELECT DISTINCT line FROM gps_fahrten
             WHERE source='vmi' AND operator='VAN' AND product='BUS'
@@ -70,11 +72,13 @@ async function build(client, binary) {
     const buses = await listed.json();
     const lines = [...new Set([...Object.keys(require('../config/linesWithStops.json')),
         ...buses.map(row => row.line)])];
+    console.error(`Loading VAG geometries for ${lines.length} lines`);
     const originals = await loadOriginals(lines);
     const generation = String(Date.now());
     const folder = path.join(directory, generation);
     await fs.mkdir(folder);
     await fs.writeFile(path.join(folder, '.line-builder'), generation);
+    console.error(`Building routes from the last ${days} days of GPS observations`);
     const rows = await client.exec({
         query: `SELECT f.line, f.dir, cityHash64(f.day_of_operation, f.journey_id),
                     toUnixTimestamp(o.timestamp), o.longitude, o.latitude, ifNull(o.is_at_stop, 0),
@@ -130,11 +134,17 @@ async function build(client, binary) {
 }
 
 async function main() {
+    console.error('Checking line-builder');
     const binary = await ensureWorker();
     if (process.argv.includes('--startup')) {
         const snapshot = await current();
-        if (snapshot?.asOf > Date.now() / 1000 - 86400) return;
+        if (snapshot?.asOf > Date.now() / 1000 - 86400) {
+            console.error('Reusing snapshot less than 24 hours old');
+            return;
+        }
+        console.error(snapshot ? 'Snapshot outdated, rebuilding' : 'No snapshot, starting first build');
     }
+    console.error(`Using ${binary}`);
     const client = createClient({
         url: `http://${process.env.CH_HOST}:${process.env.CH_PORT || 8123}`,
         username: process.env.CH_USER, password: process.env.CH_PASSWORD, database: process.env.CH_DATABASE,

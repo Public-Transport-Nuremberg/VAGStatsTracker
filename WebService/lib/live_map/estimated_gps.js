@@ -2,6 +2,7 @@ const shapes = require('../line_shapes');
 const VALID_LINES = new Set(shapes.rails);
 const EARTH_RADIUS_METERS = 6371008.8;
 const LINE_GEOMETRY_RETRY_MS = 60000;
+const MISSING_BUS_RETRY_MS = 3600000;
 const lineGeometryCache = new Map();
 const lineGeometryRetryAfter = new Map();
 const stopProjectionCache = new WeakMap();
@@ -139,7 +140,8 @@ const getLineGeometry = async (vgn, line, product) => {
         const geometryPromise = Promise.resolve()
             .then(() => vgn.geoLines(line))
             .then((response) => {
-                if (response instanceof Error) throw response;
+                // oepnv-nuremberg also returns plain error objects for missing lines.
+                if (response instanceof Error || response?.code >= 400) throw response;
                 const geometry = prepareGeometry(response?.Cords ?? response);
                 if (!geometry) throw new Error('Invalid line geometry response');
                 lineGeometryRetryAfter.delete(cacheKey);
@@ -147,8 +149,14 @@ const getLineGeometry = async (vgn, line, product) => {
             })
             .catch((error) => {
                 lineGeometryCache.delete(cacheKey);
+                // VAG omits night buses from its static collection. The GPS
+                // snapshot above takes precedence as soon as it is published.
+                if (product === 'Bus' && error?.code === 404 && error.message === 'Line not found') {
+                    lineGeometryRetryAfter.set(cacheKey, Date.now() + MISSING_BUS_RETRY_MS);
+                    return null;
+                }
                 lineGeometryRetryAfter.set(cacheKey, Date.now() + LINE_GEOMETRY_RETRY_MS);
-                process.log?.warn?.(`Failed to load geometry for ${product} line ${line}: ${error.message}`);
+                process.log?.warn?.(`Failed to load geometry for ${product} line ${line}: ${error?.message || error?.code || error}`);
                 return null;
             });
         lineGeometryCache.set(cacheKey, geometryPromise);

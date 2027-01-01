@@ -8,6 +8,29 @@ const { spawn } = require('node:child_process');
 const start = [11, 49.45];
 const end = [11.01, 49.45];
 const metro = [start, end];
+test('a bus missing from VAG falls back quietly until the first GPS snapshot is ready', async t => {
+    const shapes = require('../lib/line_shapes');
+    const { estimateGpsPosition } = require('../lib/live_map/estimated_gps');
+    let snapshot;
+    t.mock.method(shapes, 'current', async () => snapshot);
+    const previousLog = process.log;
+    t.after(() => { process.log = previousLog; });
+    const warnings = [];
+    process.log = { warn: message => warnings.push(message) };
+    const vgn = { geoLines: t.mock.fn(async line => line === 'N55'
+        ? { code: 404, message: 'Line not found' } : { code: 503 }) };
+    const estimate = line => estimateGpsPosition(vgn, line,
+        { Longitude: start[0], Latitude: start[1] }, { Longitude: end[0], Latitude: end[1] }, 0.5, 'Bus');
+    assert.equal(await estimate('N55'), null);
+    assert.equal(await estimate('N55'), null);
+    assert.deepEqual(warnings, []);
+    snapshot = { routes: { N55: { mode: 'Bus', parts: [{ direction: 'H', points: metro }] } } };
+    assert.ok(Math.abs((await estimate('N55')).Longitude - 11.005) < 0.00001);
+    assert.equal(vgn.geoLines.mock.callCount(), 1);
+    assert.equal(await estimate('N61'), null);
+    assert.match(warnings[0], /N61: 503/);
+});
+
 test('live travel profile rescales a 71 second leg and pauses at a signal', () => {
     const { travelDistance } = require('../lib/live_map/estimated_gps');
     // 200 m at 30 km/h, wait 11 s, 500 m at 50 km/h. Only the inner leg is used.
