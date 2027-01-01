@@ -35,8 +35,25 @@ async function latestRelease(file) {
 }
 
 async function executable(file) {
-    await fs.access(file, fs.constants.X_OK);
+    if (!(await fs.stat(file)).isFile()) throw new Error(`Expected a line-builder file at ${file}`);
+    try {
+        await fs.access(file, fs.constants.X_OK);
+    } catch (error) {
+        if (error.code === 'EACCES') throw new Error(`Cannot execute ${file}. Check permissions (chmod +x) for the WebService user.`);
+        throw error;
+    }
     return file;
+}
+
+async function localWorker(folder, platform) {
+    const name = platform === 'win32' ? 'line-builder.exe' : 'line-builder';
+    const manual = path.join(folder, 'bin', name);
+    try {
+        return await executable(manual);
+    } catch (error) {
+        if (error.code !== 'ENOENT') throw error;
+    }
+    return executable(path.join(folder, 'target/release', name));
 }
 
 async function cachedWorker(dir) {
@@ -93,23 +110,24 @@ async function install(dir, name, release) {
 
 async function ensureWorker({ platform = process.platform, arch = process.arch, folder = root } = {}) {
     if (process.env.LINE_SHAPE_BIN) return executable(path.resolve(process.env.LINE_SHAPE_BIN));
-    const local = path.join(folder, 'target/release', platform === 'win32' ? 'line-builder.exe' : 'line-builder');
     const cpu = { x64: 'x86_64', arm64: 'aarch64' }[arch];
-    if (platform !== 'linux' || !cpu) return executable(local);
+    if (platform !== 'linux' || !cpu) return localWorker(folder, platform);
 
     const name = 'line-builder-linux-' + cpu;
     const dir = path.join(folder, 'bin', 'linux-' + cpu);
     const cached = await cachedWorker(dir);
-    if (process.env.LINE_SHAPE_AUTO_UPDATE === 'false') return cached?.binary ?? executable(local);
+    if (process.env.LINE_SHAPE_AUTO_UPDATE === 'false') return cached?.binary ?? localWorker(folder, platform);
     try {
         const release = await latestRelease(name + '.tar.gz');
         if (cached && (compareTags(cached.tag, release.tag) > 0
             || (cached.tag === release.tag && cached.asset === release.asset))) return cached.binary;
         return await install(dir, name, release);
     } catch (error) {
-        const fallback = cached?.binary ?? await executable(local).catch(() => null);
-        if (!fallback) throw error;
-        console.warn(`Line-builder update failed, using ${cached?.tag ?? local}: ${error.message}`);
+        const fallback = cached?.binary ?? await localWorker(folder, platform).catch(localError => {
+            if (localError.code !== 'ENOENT') throw localError;
+            throw new Error(`${error.message}. Publish a stable release or install an executable at ${path.join(folder, 'bin', 'line-builder')}.`);
+        });
+        console.warn(`Line-builder update failed, using ${cached?.tag ?? fallback}: ${error.message}`);
         return fallback;
     }
 }

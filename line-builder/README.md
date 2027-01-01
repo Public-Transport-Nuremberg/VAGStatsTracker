@@ -37,10 +37,17 @@ Der WebService prüft das Archiv gegen `SHA256SUMS`, führt einen
 Starttest mit `--version` aus und schaltet erst danach `current.json`
 auf die neue Binary um. Bei einem Downloadfehler bleibt die bisherige
 Version verwendbar, sofern ihre lokale Prüfsumme stimmt. Ohne Cache
-sucht der Dienst nach einer bereits gebauten Binary unter
-`line-builder/target/release/`. Er ruft Cargo selbst nicht auf.
+sucht der Dienst zuerst nach `line-builder/bin/line-builder` und danach
+nach `line-builder/target/release/line-builder`. Er ruft Cargo selbst nicht auf.
 Fehlt auch diese Binary, bleibt die Karte beim letzten verfügbaren Datenstand.
 Der nächste Tageslauf versucht den Download erneut.
+
+Für die manuelle Installation die zur CPU passende Binary als
+`line-builder/bin/line-builder` ablegen und vom Repository-Stamm aus
+`chmod +x line-builder/bin/line-builder` ausführen. Beim nächsten Start
+hat ein stabiles Release oder der geprüfte Cache weiterhin Vorrang.
+Um ausschließlich die manuell installierte Datei zu verwenden, in
+`WebService/.env` ihren absoluten Pfad als `LINE_SHAPE_BIN` eintragen.
 
 ## Linux-Release über GitHub Actions
 
@@ -84,7 +91,7 @@ und die interne Planung deaktivieren.
 | Variable | Bedeutung |
 | --- | --- |
 | `LINE_SHAPE_BIN` | Eigene Binary per absolutem Pfad verwenden. Überspringt alle Downloads des Workers. |
-| `LINE_SHAPE_AUTO_UPDATE=false` | GitHub-Abfragen deaktivieren und vorhandene Binary aus Cache oder lokalem Build verwenden |
+| `LINE_SHAPE_AUTO_UPDATE=false` | GitHub-Abfragen deaktivieren und Cache, manuelle Installation oder lokalen Build verwenden |
 | `LINE_SHAPE_DIR` | Eigenes Verzeichnis für Tagesstände, standardmäßig `WebService/data/lines` |
 | `LINE_SHAPE_OSM` | Optionaler Pfad zu einem eigenen lokalen OSM-PBF. Deaktiviert den automatischen Download. |
 | `LINE_SHAPE_SCHEDULE=false` | Automatischen Start- und Tageslauf inklusive Updateprüfung abschalten |

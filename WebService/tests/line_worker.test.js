@@ -46,6 +46,31 @@ test('explicit binary, local builds and disabled updates do not contact GitHub',
     assert.equal(request.mock.callCount(), 0);
 });
 
+test('a manually installed bin/line-builder works when only a prerelease exists', async t => {
+    const options = await fixture(t);
+    const manual = path.join(options.folder, 'bin', 'line-builder');
+    const request = t.mock.method(global, 'fetch', async () =>
+        Response.json([{ ...release('0.0.1'), prerelease: true }]));
+    await assert.rejects(ensureWorker(options), error =>
+        error.message.includes('No stable line-builder release') && error.message.includes(manual));
+    await fs.mkdir(path.dirname(manual));
+    await fs.writeFile(manual, 'manual', { mode: 0o755 });
+    assert.equal(await ensureWorker(options), manual);
+    process.env.LINE_SHAPE_AUTO_UPDATE = 'false';
+    assert.equal(await ensureWorker(options), manual);
+    assert.equal(request.mock.callCount(), 2);
+});
+
+test('a manual Linux worker without execute permission gives an actionable error',
+    { skip: process.platform !== 'linux' }, async t => {
+        const options = await fixture(t);
+        const manual = path.join(options.folder, 'bin', 'line-builder');
+        await fs.mkdir(path.dirname(manual));
+        await fs.writeFile(manual, 'manual', { mode: 0o644 });
+        t.mock.method(global, 'fetch', async () => Response.json([]));
+        await assert.rejects(ensureWorker(options), /bin\/line-builder.*chmod \+x/);
+    });
+
 test('ARM64 chooses the latest stable worker and rejects a bad checksum before unpacking', async t => {
     const options = await fixture(t);
     const calls = [];
