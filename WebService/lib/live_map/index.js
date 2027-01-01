@@ -36,7 +36,13 @@ const getTripLivePosition = async (trip, now = Date.now()) => {
         currentStop,
         nextStop,
         progress,
-        trip.Produkt
+        trip.Produkt,
+        {
+            serviceDay: trip.Betriebstag,
+            direction: trip.Richtung,
+            previous: getStop(trip.routeNeighbours?.[0]),
+            following: getStop(trip.routeNeighbours?.[1]),
+        }
     );
 
     return { currentStop, nextStop, progress, EstimatedGPS };
@@ -45,9 +51,10 @@ const getTripLivePosition = async (trip, now = Date.now()) => {
 const enrichTrip = async (trip, now) => {
     const { currentStop, nextStop, progress, EstimatedGPS } = await getTripLivePosition(trip, now);
     const displayPosition = EstimatedGPS || currentStop;
+    const { routeNeighbours, ...publicTrip } = trip;
 
     return {
-        ...trip,
+        ...publicTrip,
         PercentageToNextStop: progress,
         EstimatedGPS,
         Haltestellenname: currentStop.Haltestellenname,

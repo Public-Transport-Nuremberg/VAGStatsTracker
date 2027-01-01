@@ -54,6 +54,7 @@ router.get('/health', async (req, res) => sendLiveMapHealth(res, readLiveMapHeal
 router.get('/all', limiter(), async (req, res) => {
     const allTripKeys = await findAllTripKeys();
     const allTripValues = await getValuesFromKeys("TRIP:", allTripKeys);
+    for (const trip of Object.values(allTripValues)) delete trip.routeNeighbours;
 
     res.status(200).json(allTripValues);
 });

@@ -1,9 +1,11 @@
-const VALID_LINES = new Set(['4', '5', '6', '7', '8', '10', '11', 'U1', 'U2', 'U3']);
+const shapes = require('../line_shapes');
+const VALID_LINES = new Set(shapes.rails);
 const EARTH_RADIUS_METERS = 6371008.8;
 const LINE_GEOMETRY_RETRY_MS = 60000;
 const lineGeometryCache = new Map();
 const lineGeometryRetryAfter = new Map();
-const stopProjectionCache = new Map();
+const stopProjectionCache = new WeakMap();
+const preparedSnapshots = new WeakMap();
 
 const toRadians = (degrees) => degrees * Math.PI / 180;
 const clampProgress = (progress) => Math.max(0, Math.min(1, Number(progress) || 0));
@@ -106,6 +108,30 @@ const prepareGeometry = (coordinates) => {
 const getLineGeometry = async (vgn, line, product) => {
     if (!VALID_LINES.has(line) && product !== 'Bus') return null;
 
+    const entry = (await shapes.current())?.routes[line];
+    if (entry?.mode === product && entry.parts.length) {
+        if (!preparedSnapshots.has(entry)) {
+            const prepared = entry.parts.map(({ points, direction, curve, variant_days }) => {
+                const geometry = prepareLineGeometry(points);
+                if (geometry) {
+                    geometry.direction = direction;
+                    if (product === 'Bus' && direction) {
+                        if (curve?.length >= 2) geometry.curve = curve;
+                        if (variant_days?.length) geometry.days = variant_days.map(serviceDate).filter(Boolean);
+                    }
+                }
+                return geometry;
+            }).filter(Boolean);
+            preparedSnapshots.set(entry, prepared.map(part => {
+                if (!part.days) return part;
+                const mains = prepared.filter(g => !g.days && g.direction === part.direction);
+                // The builder only attaches variants to a single continuous main route.
+                return mains.length === 1 ? joinBranch(mains[0], part) : part;
+            }));
+        }
+        return preparedSnapshots.get(entry);
+    }
+
     const cacheKey = `${product}:${line}`;
     if ((lineGeometryRetryAfter.get(cacheKey) || 0) > Date.now()) return null;
 
@@ -160,6 +186,7 @@ const projectOntoGeometry = (position, geometry) => {
             closest = {
                 distanceAlongLine: geometry.cumulativeDistances[index] + (segmentLength * fraction),
                 squaredDistance,
+                projected,
             };
         }
     }
@@ -167,12 +194,14 @@ const projectOntoGeometry = (position, geometry) => {
     return closest;
 };
 
-const getStopProjection = (routeKey, routeIndex, position, geometry) => {
-    const cacheKey = `${routeKey}:${routeIndex}:${position[0]}:${position[1]}`;
-    if (!stopProjectionCache.has(cacheKey)) {
-        stopProjectionCache.set(cacheKey, projectOntoGeometry(position, geometry));
+const getStopProjection = (position, geometry) => {
+    if (!stopProjectionCache.has(geometry)) stopProjectionCache.set(geometry, new Map());
+    const cache = stopProjectionCache.get(geometry);
+    const cacheKey = position.join(',');
+    if (!cache.has(cacheKey)) {
+        cache.set(cacheKey, projectOntoGeometry(position, geometry));
     }
-    return stopProjectionCache.get(cacheKey);
+    return cache.get(cacheKey);
 };
 
 const pointAtDistance = (geometry, distanceAlongLine) => {
@@ -199,7 +228,120 @@ const pointAtDistance = (geometry, distanceAlongLine) => {
     };
 };
 
-const estimateGpsPosition = async (vgn, line, currentStop, nextStop, progress, product) => {
+// The Rust curve maps fractional distance to cumulative seconds. Its inverse
+// holds the vehicle at a signal during a vertical (expected wait) step.
+function interpolateCurve(curve, value, axis) {
+    let lo = 0;
+    let hi = curve.length - 1;
+    while (lo + 1 < hi) {
+        const mid = Math.floor((lo + hi) / 2);
+        if (curve[mid][axis] <= value) lo = mid;
+        else hi = mid;
+    }
+    const a = curve[lo], b = curve[hi];
+    const width = b[axis] - a[axis];
+    const f = width > 0 ? clampProgress((value - a[axis]) / width) : 1;
+    return a[1 - axis] + f * (b[1 - axis] - a[1 - axis]);
+}
+
+function travelDistance(geometry, start, end, progress) {
+    if (progress === 0 || progress === 1 || !geometry.curve || end <= start) {
+        return start + (end - start) * progress;
+    }
+    const length = geometry.cumulativeDistances.at(-1);
+    const departure = interpolateCurve(geometry.curve, start / length, 0);
+    const arrival = interpolateCurve(geometry.curve, end / length, 0);
+    // Scale only the stop-to-stop slice to the live departure and arrival.
+    const time = departure + (arrival - departure) * progress;
+    return Math.max(start, Math.min(end, length * interpolateCurve(geometry.curve, time, 1)));
+}
+
+// A VAG service day can extend past midnight. Use the calendar date supplied
+// by the trip, independently of server time and daylight saving transitions.
+function serviceDate(value) {
+    const date = String(value).trim().replace(/^(\d\d)\.(\d\d)\.(\d{4})$/, '$3-$2-$1');
+    const match = /^(\d{4})-?(\d\d)-?(\d\d)(?:T.*)?$/.exec(date);
+    if (!match) return null;
+    const [year, month, day] = match.slice(1).map(Number);
+    const utc = new Date(Date.UTC(year, month - 1, day));
+    if (utc.getUTCFullYear() !== year || utc.getUTCMonth() !== month - 1 || utc.getUTCDate() !== day) return null;
+    return { date: utc.getTime(), weekday: utc.getUTCDay() };
+}
+
+// Only connect the two endpoints certified by the builder (15 m tolerance).
+// Interior crossings and the unused part of a short working are not edges.
+function joinBranch(main, branch) {
+    const junction = point => {
+        const q = projectOntoGeometry(point, main);
+        return distanceMeters(point, q.projected) <= 15 ? q : null;
+    };
+    const entry = junction(branch.points[0]);
+    const exit = junction(branch.points.at(-1));
+    const from = entry?.distanceAlongLine ?? 0;
+    const total = main.cumulativeDistances.at(-1);
+    const to = exit?.distanceAlongLine ?? total;
+    if ((!entry && !exit) || (entry && exit && from >= to)) return branch;
+
+    const points = main.points.filter((_, i) => main.cumulativeDistances[i] < from);
+    const first = points.length;
+    points.push(...branch.points);
+    const last = points.length - 1;
+    if (entry) points[first] = entry.projected;
+    if (exit) points[last] = exit.projected;
+    points.push(...main.points.filter((_, i) => main.cumulativeDistances[i] > to));
+    const route = prepareLineGeometry(points);
+    route.direction = branch.direction;
+    route.days = branch.days;
+    if (!main.curve && !branch.curve) return route;
+
+    // Clip each source profile before concatenating seconds. Keep vertical
+    // signal waits once, on the incoming slice. Normalise distance only.
+    const distances = route.cumulativeDistances;
+    const length = distances.at(-1);
+    route.curve = [[0, 0]];
+    function append(source, start, end, left, right) {
+        if (right <= left || end <= start) return;
+        const seconds = route.curve.at(-1)[1];
+        if (!source.curve) {
+            // Same unmeasured speed as the Rust profile builder.
+            route.curve.push([right / length, seconds + (right - left) * 3.6 / 25]);
+            return;
+        }
+        const offset = interpolateCurve(source.curve, start, 0);
+        for (const [fraction, time] of source.curve) {
+            if (fraction <= start || fraction > end) continue;
+            const distance = left + (right - left) * ((fraction - start) / (end - start));
+            route.curve.push([distance / length, seconds + time - offset]);
+        }
+        if (route.curve.at(-1)[0] < right / length) {
+            route.curve.push([right / length, seconds + interpolateCurve(source.curve, end, 0) - offset]);
+        }
+    }
+    append(main, 0, from / total, 0, distances[first]);
+    append(branch, 0, 1, distances[first], distances[last]);
+    append(main, to / total, 1, distances[last], length);
+    return route;
+}
+
+function neighbourDistance(stop, geometry, boundary, previous) {
+    if (stop?.Longitude == null || stop?.Latitude == null) return null;
+    const position = [Number(stop.Longitude), Number(stop.Latitude)];
+    if (!position.every(Number.isFinite)) return null;
+    const q = getStopProjection(position, geometry);
+    if (previous ? q.distanceAlongLine >= boundary : q.distanceAlongLine <= boundary) return Infinity;
+    return Math.sqrt(q.squaredDistance) * 111200;
+}
+
+// Historical observations break close ties. A stop unique to a branch
+// remains usable on a new date, including exceptional holiday timetables.
+function dayPenalty(days, serviceDay) {
+    if (!days) return 0;
+    if (serviceDay && days.some(d => d.date === serviceDay.date)) return -6;
+    if (serviceDay && days.some(d => d.weekday === serviceDay.weekday)) return -3;
+    return 3;
+}
+
+const estimateGpsPosition = async (vgn, line, currentStop, nextStop, progress, product, context = {}) => {
     const normalizedLine = String(line).trim();
     if (!VALID_LINES.has(normalizedLine) && product !== 'Bus') return null;
 
@@ -209,27 +351,48 @@ const estimateGpsPosition = async (vgn, line, currentStop, nextStop, progress, p
 
     const geometries = await getLineGeometry(vgn, normalizedLine, product);
     if (!geometries) return null;
-    const routeKey = `${product}:${normalizedLine}`;
-
+    const hasBranches = geometries.some(g => g.days);
+    const day = hasBranches ? serviceDate(context.serviceDay) : null;
+    const direction = hasBranches ? ({ 1: 'H', 2: 'R', H: 'H', R: 'R' })[context.direction] : null;
     const route = geometries
-        .map((geometry, routeIndex) => {
-            const currentProjection = getStopProjection(routeKey, routeIndex, currentPosition, geometry);
-            const nextProjection = getStopProjection(routeKey, routeIndex, nextPosition, geometry);
+        .map((geometry) => {
+            if (direction && geometry.direction && direction !== geometry.direction) return null;
+            const currentProjection = getStopProjection(currentPosition, geometry);
+            const nextProjection = getStopProjection(nextPosition, geometry);
             if (!currentProjection || !nextProjection) return null;
+            // GPS routes are ordered in the observed direction. Never pin a
+            // trip on an uncovered branch to an unrelated fragment.
+            if (geometry.direction && nextProjection.distanceAlongLine <= currentProjection.distanceAlongLine) return null;
+            const startError = Math.sqrt(currentProjection.squaredDistance) * 111200;
+            const endError = Math.sqrt(nextProjection.squaredDistance) * 111200;
+            let score = Math.hypot(startError, endError);
+            let tolerance = 180;
+            if (hasBranches) {
+                const previous = neighbourDistance(context.previous, geometry, currentProjection.distanceAlongLine, true);
+                const following = neighbourDistance(context.following, geometry, nextProjection.distanceAlongLine, false);
+                // Station centroids can be offset from the actual platform
+                // (Neunhof). Require two other stops in the correct order.
+                if (Math.min(startError, endError) <= 45
+                    && Math.min(previous ?? Infinity, following ?? Infinity) <= 45) tolerance = 225;
+                score += Math.min(20, (previous ?? 0) / 4) + Math.min(20, (following ?? 0) / 4)
+                    + dayPenalty(geometry.days, day);
+            }
+            if (geometry.direction && Math.max(startError, endError) > tolerance) return null;
             return {
                 geometry,
                 currentProjection,
                 nextProjection,
-                distanceToStops: currentProjection.squaredDistance + nextProjection.squaredDistance,
+                score,
             };
         })
         .filter(Boolean)
-        .sort((first, second) => first.distanceToStops - second.distanceToStops)[0];
+        .sort((first, second) => Number(Boolean(second.geometry.direction)) - Number(Boolean(first.geometry.direction))
+            || first.score - second.score)[0];
     if (!route) return null;
 
     const normalizedProgress = Math.max(0, Math.min(1, Number(progress) || 0));
-    const estimatedDistance = route.currentProjection.distanceAlongLine
-        + ((route.nextProjection.distanceAlongLine - route.currentProjection.distanceAlongLine) * normalizedProgress);
+    const estimatedDistance = travelDistance(route.geometry, route.currentProjection.distanceAlongLine,
+        route.nextProjection.distanceAlongLine, normalizedProgress);
 
     return pointAtDistance(route.geometry, estimatedDistance);
 };
@@ -239,4 +402,5 @@ module.exports = {
     calculateTripProgress,
     estimateGpsPosition,
     prepareGeometry,
+    travelDistance,
 };

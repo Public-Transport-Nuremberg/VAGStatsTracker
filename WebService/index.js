@@ -74,7 +74,10 @@ renderEJSToPublic(path.join(__dirname, 'views'), path.join(__dirname, 'public'),
                 process.log.system(`Webserver was delayed by ${process.env.ExtraErrorWebDelay || 500}ms beause of a error.`);
             }
             try {
-                app.listen(port, bindip, () => process.log.system(`Listening on ${bindip}:${port}`));
+                app.listen(port, bindip, () => {
+                    process.log.system(`Listening on ${bindip}:${port}`);
+                    require('@lib/line_shapes').schedule();
+                });
             } catch (error) {
                 process.log.error(`Failed to start webserver on: ${port}\nError: ${error}`);
                 if (process.env.SENTRY_DSN) process.sentry.captureException(error, port);

@@ -118,6 +118,13 @@ const worker = new Worker('q:trips', async (job) => {
             VAGKennung: lastStopObject.VAGKennung,
             nextVGNKennung: nextStopObject.VGNKennung,
             nextVAGKennung: nextStopObject.VAGKennung,
+            // Keep the immediate neighbours of this occurrence, including on loops.
+            ...(Produkt === 'Bus' && {
+                routeNeighbours: [
+                    Fahrtverlauf[Fahrtverlauf_result.lastStopIndex - 1]?.VGNKennung,
+                    Fahrtverlauf[Fahrtverlauf_result.lastStopIndex + 2]?.VGNKennung,
+                ],
+            }),
             Produkt: Produkt,
             Linienname: Linienname,
             Richtung: Richtung,

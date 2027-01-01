@@ -16,7 +16,7 @@ npm --prefix migration run migrate
 npm --prefix livegps start
 ```
 
-Bei vorhandener GPS-Historie zuerst den alten `livegps`-Worker stoppen, dann Migration 005 ausführen und anschließend die aktualisierten Dienste starten. Die Migration übernimmt `livegps_observations` nach `gps_fahrten` und `gps_observations`; die alte Tabelle bleibt erhalten. [Details zu Schema, Aktualisierung und Karte](../WebService/GPS.md).
+Bei vorhandener GPS-Historie zuerst den alten `livegps`-Worker stoppen. Migration 005 übernimmt `livegps_observations` nach `gps_fahrten` und `gps_observations`. Migration 006 prüft die übertragenen Fahrt- und Positionsdaten und entfernt die alte Tabelle. Bei Schreibzugriffen innerhalb der letzten Stunde oder fehlenden Datensätzen bricht sie ab. Danach die aktualisierten Dienste starten.
 
 Eine Worker-Instanz ist der Standard. Ein Prozessmanager soll den Worker nach einem Watchdog-Abbruch neu starten. ENV wird beim Start geprüft, das Logging folgt `LOG_LEVEL`, `LOG_TYPE` und `LOG_COLOR`.
 

@@ -135,4 +135,5 @@ RabbitMQ/rabbitmq
 Redis/data
 *.html
 !WebService/public/livemap-test.html
+/WebService/data/lines/
 /.claude

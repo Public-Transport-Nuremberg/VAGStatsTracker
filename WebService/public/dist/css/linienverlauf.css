@@ -1,0 +1,99 @@
+* { box-sizing: border-box }
+body { margin: 0; color: #172f49; font: 14px/1.45 system-ui, sans-serif }
+main { height: 100vh; height: 100dvh; display: grid; grid-template-columns: 350px 1fr }
+#map { position: relative; min-width: 0; background: #e7eef1 }
+aside { z-index: 1; background: white; padding: 20px; overflow-y: auto; box-shadow: 3px 0 16px #16304c1c }
+header, .row, .controls, label { display: flex; align-items: center; gap: 10px }
+header { margin-bottom: 18px }
+h1 { margin: 0; font-size: 21px; letter-spacing: -.6px }
+h2 { margin: 0; font-size: 12px; color: #577088; text-transform: uppercase; letter-spacing: 1px }
+#mode { font-weight: 700; color: #005ba3; margin-left: auto }
+select, a, button {
+  font: inherit; font-weight: 600; color: #124e86; border: 1px solid #cedae6; border-radius: 8px;
+  background: white; padding: 7px 10px; cursor: pointer; text-decoration: none
+}
+select { flex: 1; min-width: 0; padding: 10px 6px; color: inherit; background: #f5f8fb }
+#direction { flex: 1.25 }
+#allLines { font-size: 12px; white-space: nowrap; padding: 6px 8px }
+.export, #download { display: flex; align-items: center; justify-content: center; gap: 7px; font-size: 13px }
+.export { margin-top: 8px; gap: 12px; flex-wrap: wrap }
+.export label { margin: 0; font-size: 13px }
+#download { flex: 1 }
+#network .bus, #network .tram, #network .metro { border-top: 4px solid currentColor; border-radius: 3px }
+.bus { color: #2363a9 }
+.tram { color: #c02b52 }
+.metro { color: #007060 }
+#lineList { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 18px }
+#lineList button { padding: 5px 8px; min-width: 39px; font-size: 13px }
+#lineHint { position: absolute; z-index: 2; background: #152f48; color: white; padding: 5px 9px; border-radius: 5px; pointer-events: none; max-width: min(320px, 85%); font-weight: 600 }
+#gaps:not(:empty) { display: block; margin-top: 10px }
+#variants { margin-top: 16px }
+#branches button { display: flex; align-items: baseline; gap: 8px; width: 100%; margin-top: 6px; font-size: 13px; white-space: nowrap }
+#branches small { white-space: normal; text-align: right; font-weight: 500 }
+#comparison dl { margin: 10px 0 4px }
+#comparison dd { font-variant-numeric: tabular-nums }
+#improvement.better { color: #006451 }
+#improvement.worse { color: #ac3449 }
+button:hover, a:hover { background: #eff5fc }
+button:disabled, select:disabled { opacity: .5; cursor: default }
+a, .step button { font-size: 20px; padding: 1px 9px }
+section, footer { margin-top: 16px; padding-top: 15px; border-top: 1px solid #dfe7ef }
+label { margin-top: 10px; cursor: pointer; font-weight: 500 }
+input { accent-color: #12569e; margin: 0; width: 16px; height: 16px }
+small { color: #4a647d; margin-left: auto; font-size: 12px }
+i { width: 24px; text-align: center }
+.final { border-top: 4px solid #0052c6; border-radius: 4px }
+#tracks { margin: 6px 0 0 26px; font-size: 12px; font-weight: 600 }
+#tracks span { color: #0052c6; margin-right: 15px }
+#tracks span + span { color: #a12176 }
+#tracks span::before { content: ''; display: inline-block; vertical-align: middle; width: 23px; margin-right: 8px; border-top: 4px solid; border-radius: 4px }
+.vag { border-top: 4px dashed #df5b0d }
+.gps::after { content: '•••'; color: #6934ae; letter-spacing: 1px }
+.clusters::after { content: '● ●'; color: #008874; font-size: 12px }
+.speed { height: 5px; background: linear-gradient(90deg,#bd3658,#eb8614,#00836d,#1856bc); border-radius: 2px }
+.lights::after { content: '●'; color: #ffc43c; text-shadow: 0 0 2px #102533; font-size: 15px }
+#trafficValue { font-size: 21px; font-weight: 700; margin-top: 6px }
+#trafficInfo { margin-top: 4px }
+#dismiss { font-size: 18px; padding: 0 8px }
+#measurements dd { font-size: 16px }
+#speedKey { position:absolute; z-index:1; bottom:30px; left:50%; transform:translateX(-50%); background:white; padding:10px; border-radius:8px; box-shadow:0 2px 6px #17345122; white-space:nowrap; font-size:12px }
+#speedKey span { display:inline-block; padding:0 3px 4px; border-bottom:4px solid #7d8996 }
+#speedKey span:nth-of-type(1) { border-color:#bd3658 }
+#speedKey span:nth-of-type(2) { border-color:#eb8614 }
+#speedKey span:nth-of-type(3) { border-color:#00836d }
+#speedKey span:nth-of-type(4) { border-color:#1856bc }
+p, footer, #status { color: #526981; font-size: 12px; margin-bottom: 0 }
+#status:not(:empty) { padding: 11px; background: #eef4fa; margin-bottom: 10px; border-radius: 8px }
+.row { justify-content: space-between }
+#largest { font-size: 12px; border: none; padding: 4px }
+.step { margin: 12px 0 }
+#decision { color: #526981; background: #eff3f7; border-radius: 8px; padding: 10px; font-size: 13px; font-weight: 600 }
+#decision.used { background: #e2f6ef; color: #006451 }
+dl { display: grid; grid-template-columns: 1fr 1fr; gap: 12px }
+dd { margin: 0; font-size: 19px; font-weight: 650 }
+dt { color: #526981; font-size: 12px }
+details { padding: 9px; border-radius: 8px; background: #f3f7fb; font-size: 12px }
+summary { color: #124e86; font-weight: 600; cursor: pointer }
+table { width: 100%; margin-top: 8px; border-collapse: collapse; font-variant-numeric: tabular-nums }
+th, td { padding: 3px 0; text-align: right }
+th:first-child, td:first-child { text-align: left }
+tbody tr { border-top: 1px solid #dfe7ef }
+#focus { width: 100%; margin-top: 12px }
+#fit, #key { position: absolute; z-index: 1; background: white; box-shadow: 0 2px 6px #17345122 }
+#fit { right: 14px; top: 14px }
+#key { top: 14px; left: 50%; transform: translateX(-50%); padding: 8px 12px; font-size: 12px; border-radius: 8px; white-space: nowrap; color: #56667b }
+#key span:first-child { color: #00745e; margin-right: 10px }
+@media (max-width: 800px) {
+  main { grid-template-columns: 1fr; grid-template-rows: 52% 48% }
+  #map { grid-row: 1 }
+  aside { padding: 14px 18px }
+  header { margin-bottom: 10px }
+  #key { top: auto; bottom: 25px }
+  #speedKey { font-size: 11px }
+}
+@media (max-width: 380px) {
+  header { gap: 6px }
+  h1 { font-size: 18px }
+  #mode:has(+ #allLines:not([hidden])) { display: none }
+  #allLines { margin-left: auto }
+}

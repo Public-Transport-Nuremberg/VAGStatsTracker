@@ -1,5 +1,6 @@
 // Browser-test fixture: actual application routes/WebSockets/views, isolated data adapters.
-// Does not load .env, connect to services, or call a transit API.
+// Tests run offline. The optional --archive preview reads stops and departures
+// from ClickHouse using the environment supplied by the caller.
 const path = require('node:path');
 const fs = require('node:fs');
 const root = path.resolve(__dirname, '../..');
@@ -73,9 +74,14 @@ mock(path.join(root, 'lib/redis'), {
     countStatusCodesByKey: async () => ({}),
     monitorRedis: async () => ({}),
 });
-mock(path.join(root, 'lib/haltestellen_cache'), { StopObjectStore: { get: () => ({
-    Latitude: 49.452, Longitude: 11.077, Haltestellenname: 'Fixture-Halt', Produkte: 'Bus',
-}) } });
+const archive = process.argv.includes('--archive') ? require('../../lib/clickhouse') : null;
+if (!archive) {
+    const stop = { VGNKennung: 1, VAGKennung: 'TEST', Latitude: 49.452, Longitude: 11.077,
+        Haltestellenname: 'Fixture-Halt', Produkte: 'Bus' };
+    mock(path.join(root, 'lib/haltestellen_cache'), { StopObjectStore: {
+        get: () => stop, filterByQuery: () => [stop],
+    } });
+}
 mock(path.join(root, 'lib/api_trace'), { traceVgnClient: (client) => client });
 mock(path.join(root, 'lib/live_map/estimated_gps'), {
     calculateTripProgress: () => 0.5, estimateGpsPosition: async () => null,
@@ -93,23 +99,35 @@ const fakeCH = { query: async ({ query_params: params }) => {
     return { json: async () => params.id === vehicleId || params.id === entityKey ? rows : [] };
 } };
 mock(path.join(root, 'lib/clickhouse'), {
+    haltestellen: archive?.haltestellen,
+    departureHistory: archive?.departureHistory ?? {
+        list: async () => [],
+        statistics: async () => ({ byLine: [], byHour: [], byLineHour: [] }),
+    },
     live: { getCancelledTripsToday: async () => 0 },
     vehicle: { getGpsHistory: (params) => queryGpsHistory(fakeCH, params), getHistory: async () => [] },
 });
 mock(path.join(root, 'middleware/limiter'), { limiter: () => (req, res, next) => next() });
 const express = require('ultimate-express');
 const api = new express.Router();
+api.use('/stops', require('../../api/stops').router);
+api.use('/departures', (req, res, next) => {
+    if (!req.path.startsWith('/history')) return res.sendStatus(404);
+    next();
+}, require('../../api/departures').router);
 api.use('/live', require('../../api/live').router);
+api.use('/geolines', require('../../api/geolines').router);
 api.use('/vehicle', require('../../api/vehicle').router);
 api.use('/metrics', require('../../api/metrics').router);
 mock(path.join(root, 'api'), api);
 const ejs = require('ejs');
 const renderedViews = new Map();
-for (const name of ['livemap', 'vehicleHistoryGPS']) {
-    const html = ejs.render(fs.readFileSync(path.join(root, 'views', `${name}.ejs`), 'utf8'), {
+for (const file of fs.readdirSync(path.join(root, 'views')).filter(file => file.endsWith('.ejs'))) {
+    const html = ejs.render(fs.readFileSync(path.join(root, 'views', file), 'utf8'), {
+        lowMemoryMode: false, lowMemoryText: '',
         appName: 'GPS fixture', commitId: `test-${fs.statSync(path.join(root, 'public/dist/js/livemap_main.js')).mtimeMs}`,
     });
-    renderedViews.set(path.join(root, 'public', `${name}.html`), html);
+    renderedViews.set(path.join(root, 'public', file.replace(/\.ejs$/, '.html')), html);
 }
 // Serve rendered fixtures in this process without changing generated application files.
 const readFileSync = fs.readFileSync;
@@ -120,5 +138,9 @@ fs.readFileSync = (file, ...args) => {
 };
 const app = require('../../src/app');
 const port = Number(process.env.GPS_MAP_FIXTURE_PORT) || 18761;
-app.listen(port, '127.0.0.1', () => console.log(`GPS browser fixture http://127.0.0.1:${port}/livemap; day=${day}`));
+async function start() {
+    if (archive) await require('../../lib/haltestellen_cache').StopObjectStore.update();
+    app.listen(port, '127.0.0.1', () => console.log(`GPS browser fixture http://127.0.0.1:${port}/livemap; day=${day}`));
+}
+start().catch(error => { console.error(error.message); process.exit(1); });
 process.on('SIGINT', () => process.exit(0));

@@ -177,7 +177,18 @@ Parameters:
 - LimitCount: Int
 
 ### Geolines
-`/:line` Possible: 4,5,6,7,8,10,11,U1,U2,U3  
+`GET /api/v1/geolines` lists the available lines, products, build time and observation windows.
+`GET /api/v1/geolines/:line` returns the computed WGS84 geometry (rail LineString coordinates, bus MultiLineString coordinates).
+`GET /api/v1/geolines/all` returns the network geometries grouped by line and direction.
+For tram lines, use `?direction=H` or `?direction=R` to select the track.
+
+Open **Linienverlauf** from the homepage to compare sources, inspect individual GPS contributions and download the selected routes as GeoJSON.
+The map displays estimated segment speeds, travel times and signal delays. The public Geolines API
+remains geometry-only. Only an explicit `LOG_LEVEL=3` enables detailed statistics for everyone with
+access to the inspector. Use this setting only on a private debug instance.
+On Linux x86_64 and ARM64, WebService downloads the latest stable worker from GitHub Releases
+into `line-builder/bin/` on startup and checks for updates before daily runs.
+See [line-builder](line-builder/README.md) for setup, daily scheduling, thresholds and limitations.
 
 ### Toplists
 `/delay/:list` Possible: by_stops, by_lines, by_vehicles  
@@ -200,7 +211,7 @@ Parameters:
 When both positions are supplied, only active trips inside the rectangle formed by
 the two points are returned. Example: `/map?pos1=10.9,49.4&pos2=11.2,49.6`.
 
-Trips on lines `4`, `5`, `6`, `7`, `8`, `10`, `11`, `U1`, `U2`, and `U3` include
+Bus trips and trips on lines `4`, `5`, `6`, `7`, `8`, `10`, `11`, `U1`, `U2`, and `U3` can include
 an `EstimatedGPS` object with `Longitude` and `Latitude`. It is interpolated along
 the line geometry using the current time between the last departure and next arrival.
 The WebService live-map worker recalculates the position and refreshes the Redis GEO

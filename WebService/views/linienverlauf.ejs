@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Linienverlauf · Nürnberg</title>
+  <link rel="stylesheet" href="/dist/css/ol.css">
+  <link rel="stylesheet" href="/dist/css/linienverlauf.css?v=<%= commitId %>-10">
+  <script src="/dist/js/ol.js"></script>
+  <script defer src="/dist/js/linienverlauf.js?v=<%= commitId %>-11"></script>
+</head>
+<body>
+  <main>
+    <aside>
+      <header>
+        <a href="/" aria-label="Zur Startseite" title="Zur Startseite">←</a>
+        <h1>Linienverlauf</h1>
+        <span id="mode"></span>
+        <button id="allLines" type="button" hidden>Alle Linien</button>
+      </header>
+      <div id="status" role="status">Lade Linien …</div>
+      <div class="controls">
+        <select id="line" aria-label="Linie" disabled></select>
+        <select id="direction" aria-label="Fahrtrichtung" disabled></select>
+      </div>
+      <div class="export">
+        <button id="download" type="button" disabled aria-label="GeoJSON herunterladen">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/>
+          </svg>
+          GeoJSON
+        </button>
+        <label><input id="exportSpeed" type="checkbox" checked>Mit Geschwindigkeit</label>
+      </div>
+      <section id="network" hidden>
+        <h2>Liniennetz</h2>
+        <label><input type="checkbox" checked value="Bus"><i class="bus"></i>Bus <small id="busCount"></small></label>
+        <label><input type="checkbox" checked value="Tram"><i class="tram"></i>Straßenbahn <small id="tramCount"></small></label>
+        <label><input type="checkbox" checked value="UBahn"><i class="metro"></i>U-Bahn <small id="metroCount"></small></label>
+        <div id="lineList"></div>
+      </section>
+      <section id="layers" hidden>
+        <h2>Kartenebenen</h2>
+        <label><input type="checkbox" checked value="final"><i class="final"></i>Berechnet <small id="source"></small></label>
+        <div id="tracks" hidden><span>Hinfahrt</span><span>Rückfahrt</span></div>
+        <label><input type="checkbox" checked value="vag"><i class="vag"></i>VAG-Original</label>
+        <label><input type="checkbox" checked value="gps"><i class="gps"></i>GPS-Punkte <small id="points"></small></label>
+        <label><input type="checkbox" checked value="clusters"><i class="clusters"></i>Einfluss <small id="counts"></small></label>
+        <div id="trafficLayers" hidden>
+          <label><input type="checkbox" value="speed"><i class="speed"></i>Geschwindigkeit <small id="coverage"></small></label>
+          <label><input type="checkbox" checked value="lights"><i class="lights"></i>Ampeln <small id="lightCount"></small></label>
+        </div>
+        <small id="gaps"></small>
+        <div id="variants" hidden>
+          <h2>Zusätzliche Äste · beobachtet</h2>
+          <div id="branches"></div>
+        </div>
+      </section>
+      <section id="comparison" hidden>
+        <h2>Vergleich mit der VAG</h2>
+        <dl>
+          <div><dt>Strecke &gt; 30 m entfernt</dt><dd id="offRoute"></dd></div>
+          <div><dt id="fitLabel">GPS-Abstand reduziert</dt><dd id="improvement"></dd></div>
+        </dl>
+        <small id="meanDistances"></small>
+      </section>
+      <section id="traffic" hidden>
+        <div class="row"><h2 id="trafficTitle"></h2><button id="dismiss" aria-label="Details schließen">×</button></div>
+        <div id="trafficValue"></div>
+        <p id="trafficInfo"></p>
+        <dl id="measurements"></dl>
+      </section>
+      <section id="inspection" hidden>
+        <div class="row"><h2>Cluster prüfen</h2><button id="largest">Größte Abweichung</button></div>
+        <div class="row step">
+          <button id="prev" aria-label="Voriger Cluster">‹</button>
+          <strong id="identity"></strong>
+          <button id="next" aria-label="Nächster Cluster">›</button>
+        </div>
+        <div id="decision"></div>
+        <dl>
+          <div><dt>Abstand zur VAG</dt><dd id="deviation"></dd></div>
+          <div><dt>Streuung</dt><dd id="spread"></dd></div>
+          <div><dt>Fahrten</dt><dd id="votes"></dd></div>
+          <div><dt>Davon letzte 24 h</dt><dd id="recent"></dd></div>
+        </dl>
+        <details id="weights">
+          <summary id="weightSummary"></summary>
+          <table>
+            <thead><tr><th>Alter</th><th>Fahrten</th><th>Je Fahrt</th><th>Anteil</th></tr></thead>
+            <tbody id="weightRows"></tbody>
+          </table>
+        </details>
+        <button id="focus">Cluster auf der Karte zeigen</button>
+      </section>
+      <footer id="stamp"></footer>
+    </aside>
+    <div id="map" aria-label="Karte des Linienverlaufs" tabindex="0">
+      <button id="fit">Gesamte Linie</button>
+      <div id="lineHint" hidden></div>
+      <div id="key" hidden><span>● Übernommen</span> <span>● Verworfen</span></div>
+      <div id="speedKey" hidden>
+        <b>km/h</b><span>unter 15</span><span>15–30</span><span>30–45</span><span>ab 45</span><span>offen</span>
+      </div>
+    </div>
+  </main>
+</body>
+</html>

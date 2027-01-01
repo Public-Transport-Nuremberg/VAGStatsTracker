@@ -5,6 +5,8 @@ const path = require('path');
 const ejs = require('ejs');
 const useragent = require('express-useragent');
 const errorHandler = require('@middleware/errorhandler');
+const { limiter } = require('@middleware/limiter');
+const { mapData } = require('@lib/line_shapes');
 const {
     getLiveMapPayload,
     linequerySchema,
@@ -155,6 +157,19 @@ const sendHtml = (res, filename) => {
 
 app.get('/', (req, res) => sendHtml(res, 'index.html'));
 app.get('/livemap', (req, res) => sendHtml(res, 'livemap.html'));
+for (const url of ['/linienverlauf', '/linienverlauf.html']) {
+    app.get(url, (req, res) => {
+        res.header('Cache-Control', 'private, no-store');
+        sendHtml(res, 'linienverlauf.html');
+    });
+}
+app.get('/linienverlauf/export.geojson', limiter(), require('@lib/line_shapes/geojson'));
+app.get('/linienverlauf/daten/:line', limiter(), async (req, res) => {
+    res.header('Cache-Control', 'private, no-store');
+    const data = await mapData(req.params.line);
+    if (!data) return res.status(404).json({ error: 'Unbekannte Linie' });
+    res.json(data);
+});
 app.get('/livemap-test', (req, res) => sendHtml(res, 'livemap-test.html'));
 app.get('/heatmap', (req, res) => sendHtml(res, 'heatmap.html'));
 app.get('/histogram', (req, res) => sendHtml(res, 'histogram.html'));

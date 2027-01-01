@@ -1,0 +1,119 @@
+name: Release line-builder
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag (for example, line-builder-v0.1.0)
+        required: true
+        type: string
+      prerelease:
+        description: Mark the release as a prerelease
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-line-builder-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Test and build Linux ${{ matrix.arch }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x86_64
+            runner: ubuntu-24.04
+          - arch: aarch64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        working-directory: line-builder
+        shell: bash
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Check release tag and architecture
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^line-builder-v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Expected a tag such as line-builder-v0.1.0 or line-builder-v0.1.0-rc.1"
+            exit 1
+          fi
+          git check-ref-format "refs/tags/$RELEASE_TAG"
+          test "$(uname -m)" = "$ARCH"
+
+      - name: Test and build release binary
+        run: |
+          cargo +stable test --release --locked
+          cargo +stable build --release --locked --bin line-builder
+          target/release/line-builder --version
+
+      - name: Package worker
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: |
+          package="line-builder-linux-$ARCH"
+          mkdir -p "dist/$package"
+          install -m 755 target/release/line-builder "dist/$package/line-builder"
+          install -m 644 README.md ../LICENSE "dist/$package/"
+          tar -C dist -czf "dist/$package.tar.gz" "$package"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: line-builder-linux-${{ matrix.arch }}
+          path: line-builder/dist/line-builder-linux-${{ matrix.arch }}.tar.gz
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          pattern: line-builder-linux-*
+          path: dist
+          merge-multiple: true
+
+      - name: Create checksums and publish both architectures
+        shell: bash
+        working-directory: dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          packages=(line-builder-linux-{x86_64,aarch64}.tar.gz)
+          sha256sum "${packages[@]}" > SHA256SUMS
+          assets=("${packages[@]}" SHA256SUMS)
+          # A Git tag may already exist without a corresponding release.
+          refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$RELEASE_TAG" --jq '.[].ref')
+          if grep -Fxq "refs/tags/$RELEASE_TAG" <<< "$refs"; then
+            commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$RELEASE_TAG" --jq .sha)
+            if [[ "$commit" != "$GITHUB_SHA" ]]; then
+              echo "::error::The release tag points to another commit. Use a new version."
+              exit 1
+            fi
+          fi
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$RELEASE_TAG" "${assets[@]}" --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" --title "$RELEASE_TAG" --generate-notes --prerelease="$PRERELEASE"
+          fi
