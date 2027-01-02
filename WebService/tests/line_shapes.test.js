@@ -164,6 +164,10 @@ test('live bus interpolation crosses directed junctions and uses the trip servic
     // At a shared junction the outgoing stop determines which time
     // profile applies, even when both services ran on the same day.
     const dated = { serviceDay: '2026-12-28' };
+    // Joining a branch must not rescale its original speed to the live leg duration.
+    assert.equal((await estimate(69, pt(0), pt(3), 0.1, dated)).SegmentSpeedKmh, 86.8);
+    assert.equal((await estimate(69, pt(0), pt(3), 0.3, dated)).SegmentSpeedKmh, 132.6);
+    assert.equal((await estimate(69, pt(0), pt(3), 0.9, dated)).SegmentSpeedKmh, 86.8);
     near(await estimate(69, pt(0), pt(1.01), 1, { ...dated, following: stop(pt(1, 1)) }), pt(1));
     near(await estimate(69, pt(0), pt(1.01), 1, { ...dated, following: stop(pt(1.5)) }), pt(1.01));
     // Offset station centroid near a junction. Never loosen the limit
@@ -180,10 +184,30 @@ test('live bus interpolation crosses directed junctions and uses the trip servic
     assert.equal(await estimate(42, pt(0), pt(4), 0.5), null);
 });
 
-async function fixture(t,level,port) {
+test('GPS segment estimates respect direction, distance and operator without moving markers', async t => {
+    const shapes = require('../lib/line_shapes');
+    const { addGpsSegmentSpeeds } = require('../lib/live_map/estimated_gps');
+    const parts = [
+        { direction: 'H', points: metro, curve: [[0, 0], [1, 90]] },
+        { direction: 'R', points: metro.toReversed(), curve: [[0, 0], [1, 60]] },
+    ];
+    t.mock.method(shapes, 'current', async () => ({ routes: { 35: { mode: 'Bus', parts } } }));
+    const bus = { Operator: 'VAN', Produkt: 'Bus', Linienname: '35', Longitude: 11.005, Latitude: 49.45 };
+    const vehicles = [
+        { ...bus, JourneyIdentifier: 'van:35:_:H:1' },
+        { ...bus, JourneyIdentifier: 'van:35:_:R:1' },
+        { ...bus, Latitude: 49.46 }, { ...bus, Operator: 'OVF' }, { ...bus, Linienname: '999' },
+    ];
+    await addGpsSegmentSpeeds(vehicles);
+    assert.deepEqual(vehicles.map(v => v.SegmentSpeedKmh), [28.9, 43.4, null, null, null]);
+    assert.equal(vehicles[2].Latitude, 49.46);
+});
+
+async function fixture(t,level,port,network) {
     const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'line-routes-'));
     t.after(() => fs.rm(directory, { recursive: true, force: true }));
     const routes = await publish(directory, '1700000000000', 0.001);
+    if (network) await fs.writeFile(path.join(directory, '1700000000000', 'routes.json'), JSON.stringify(network));
     const env = { ...process.env, LINE_SHAPE_DIR: directory, GPS_MAP_FIXTURE_PORT: String(port) };
     if (level == null) delete env.LOG_LEVEL;
     else env.LOG_LEVEL = level;
@@ -199,6 +223,23 @@ async function fixture(t,level,port) {
     });
     return { origin: 'http://127.0.0.1:' + port, routes };
 }
+
+test('both live modes report the current bus segment speed, excluding signal time', async t => {
+    const points = [[11.076, 49.452], [11.0775, 49.452], [11.079, 49.452]];
+    // Two 108.45 m sections at 36 and 18 km/h with a 5 second wait in between.
+    const curve = [[0, 0], [0.5, 10.845], [0.5, 15.845], [1, 37.535]];
+    const { origin } = await fixture(t, undefined, 18770, {
+        E5: { mode: 'Bus', parts: [{ direction: 'H', points, curve }] },
+    });
+    const map = async query => (await fetch(origin + '/api/v1/live/map' + query)).json();
+    const puls = (await map(''))['fixture-puls'];
+    assert.equal(puls.SegmentSpeedKmh, 18);
+    assert.deepEqual(Object.keys(puls.EstimatedGPS).sort(), ['Latitude', 'Longitude']);
+    const gps = Object.values(await map('?source=gps')).find(p => p.PositionSource === 'gps');
+    assert.equal(gps.Longitude, 11.077);
+    assert.equal(gps.SegmentSpeedKmh, 36);
+    assert.doesNotMatch(JSON.stringify([puls, gps]), /curve|median|p99/);
+});
 
 test('public map includes only interpolation estimates, geolines stays geometry-only', { timeout: 20000 }, async t => {
     const { origin, routes } = await fixture(t, undefined, 18765);

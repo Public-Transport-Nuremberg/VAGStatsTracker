@@ -207,6 +207,10 @@ const formatProgress = (progress) => {
 	return `<div class="lm-progress" title="${value}% zur naechsten Haltestelle"><span style="width: ${value}%"></span></div>`;
 };
 
+const formatSegmentSpeed = (p) => p.Produkt === "Bus" && Number.isFinite(p.SegmentSpeedKmh)
+	? `<p title="Geschätzte Fahrgeschwindigkeit auf diesem Linienabschnitt"><span>Segment ~km/h</span>: ${Math.round(p.SegmentSpeedKmh)}</p>`
+	: "";
+
 const renderVehicleCard = (p, compact = false) => {
 	if (p.PositionSource === "gps") return renderGpsVehicleCard(p);
 	const timing = calculateTiming(p);
@@ -224,6 +228,7 @@ const renderVehicleCard = (p, compact = false) => {
 				</div>
 			</header>
 			${formatProgress(p.PercentageToNextStop)}
+			${formatSegmentSpeed(p)}
 			${formatStopLine("Letzter Halt", p.Haltestellenname, p.Produkte, timing.abfahrtszeitSoll, timing.delayLast)}
 			${formatStopLine("Naechster Halt", p.nextHaltestellenname, p.nextProdukte, timing.nextAnkunftszeitSoll, timing.delayNext)}
 			${compact ? "" : `
@@ -255,6 +260,7 @@ const renderGpsVehicleCard = (p) => {
 			<p><span>GPS-Position</span>: ${escapeHTML(timestamp)} ${time && Number.isFinite(time.getTime())
 				? `<small data-position-timestamp="${time.getTime()}">(${LiveMapHelpers.ageSeconds(time.getTime())} s alt)</small>` : ""}</p>
 			<p><span>Verspätung</span>: ${formatSecondsToHTML(p.DelaySeconds)}</p>
+			${formatSegmentSpeed(p)}
 			<p><span>Aktueller Halt</span>: ${escapeHTML(p.Haltestellenname || "-")}</p>
 			<p><span>Nächster Halt</span>: ${escapeHTML(p.nextHaltestellenname || "-")}</p>
 			${history}

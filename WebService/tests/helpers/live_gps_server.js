@@ -79,12 +79,18 @@ if (!archive) {
     const stop = { VGNKennung: 1, VAGKennung: 'TEST', Latitude: 49.452, Longitude: 11.077,
         Haltestellenname: 'Fixture-Halt', Produkte: 'Bus' };
     mock(path.join(root, 'lib/haltestellen_cache'), { StopObjectStore: {
-        get: () => stop, filterByQuery: () => [stop],
+        get: id => id === 2 ? { ...stop, VGNKennung: 2, Longitude: 11.079 } : stop,
+        filterByQuery: () => [stop],
     } });
 }
 mock(path.join(root, 'lib/api_trace'), { traceVgnClient: (client) => client });
+const estimates = require('../../lib/live_map/estimated_gps');
 mock(path.join(root, 'lib/live_map/estimated_gps'), {
-    calculateTripProgress: () => 0.5, estimateGpsPosition: async () => null,
+    ...estimates,
+    calculateTripProgress: () => 0.5,
+    estimateGpsPosition: (_, ...args) => estimates.estimateGpsPosition({
+        geoLines: () => ({ code: 404, message: 'Line not found' }),
+    }, ...args),
 });
 const rows = [0, 1, 2, 3, 4].map((index) => ({
     timestamp: index === 0 ? null : new Date(now - [900000, 840000, 780000, 120000, 60000][index]).toISOString(),

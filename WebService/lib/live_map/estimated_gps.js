@@ -106,32 +106,58 @@ const prepareGeometry = (coordinates) => {
     return geometries.length > 0 ? geometries : null;
 };
 
+// Recover the public segment speed from the original distance/time curve
+// before live timing rescales it. Match geometry.rs distances exactly.
+function segmentSpeeds(points, curve) {
+    let length = 0;
+    const edges = new Array(points.length - 1);
+    for (let i = 0; i < edges.length; i++) {
+        length += Math.hypot((points[i + 1][0] - points[i][0]) * 72300,
+            (points[i + 1][1] - points[i][1]) * 111200);
+        edges[i] = length;
+    }
+    let edge = 0;
+    for (let i = 1; i < curve.length; i++) {
+        const [from, start] = curve[i - 1], [to, end] = curve[i];
+        if (to <= from) continue; // Signal wait, no road segment.
+        const kmh = (to - from) * length * 3.6 / (end - start);
+        const speed = Number.isFinite(kmh) && kmh > 0 ? Math.round(kmh * 10) / 10 : null;
+        while (edge < edges.length && edges[edge] <= to * length + 1e-6) edges[edge++] = speed;
+    }
+    return edges.fill(null, edge);
+}
+
+function snapshotGeometry(entry) {
+    if (!preparedSnapshots.has(entry)) {
+        const prepared = entry.parts.map(({ points, direction, curve, variant_days }) => {
+            const geometry = prepareLineGeometry(points);
+            if (geometry) {
+                geometry.direction = direction;
+                if (entry.mode === 'Bus' && direction) {
+                    if (curve?.length >= 2) {
+                        geometry.curve = curve;
+                        geometry.speeds = segmentSpeeds(geometry.points, curve);
+                    }
+                    if (variant_days?.length) geometry.days = variant_days.map(serviceDate).filter(Boolean);
+                }
+            }
+            return geometry;
+        }).filter(Boolean);
+        preparedSnapshots.set(entry, prepared.map(part => {
+            if (!part.days) return part;
+            const mains = prepared.filter(g => !g.days && g.direction === part.direction);
+            // The builder only attaches variants to a single continuous main route.
+            return mains.length === 1 ? joinBranch(mains[0], part) : part;
+        }));
+    }
+    return preparedSnapshots.get(entry);
+}
+
 const getLineGeometry = async (vgn, line, product) => {
     if (!VALID_LINES.has(line) && product !== 'Bus') return null;
 
     const entry = (await shapes.current())?.routes[line];
-    if (entry?.mode === product && entry.parts.length) {
-        if (!preparedSnapshots.has(entry)) {
-            const prepared = entry.parts.map(({ points, direction, curve, variant_days }) => {
-                const geometry = prepareLineGeometry(points);
-                if (geometry) {
-                    geometry.direction = direction;
-                    if (product === 'Bus' && direction) {
-                        if (curve?.length >= 2) geometry.curve = curve;
-                        if (variant_days?.length) geometry.days = variant_days.map(serviceDate).filter(Boolean);
-                    }
-                }
-                return geometry;
-            }).filter(Boolean);
-            preparedSnapshots.set(entry, prepared.map(part => {
-                if (!part.days) return part;
-                const mains = prepared.filter(g => !g.days && g.direction === part.direction);
-                // The builder only attaches variants to a single continuous main route.
-                return mains.length === 1 ? joinBranch(mains[0], part) : part;
-            }));
-        }
-        return preparedSnapshots.get(entry);
-    }
+    if (entry?.mode === product && entry.parts.length) return snapshotGeometry(entry);
 
     const cacheKey = `${product}:${line}`;
     if ((lineGeometryRetryAfter.get(cacheKey) || 0) > Date.now()) return null;
@@ -192,6 +218,7 @@ const projectOntoGeometry = (position, geometry) => {
             const segmentLength = geometry.cumulativeDistances[index + 1]
                 - geometry.cumulativeDistances[index];
             closest = {
+                edge: index,
                 distanceAlongLine: geometry.cumulativeDistances[index] + (segmentLength * fraction),
                 squaredDistance,
                 projected,
@@ -233,6 +260,7 @@ const pointAtDistance = (geometry, distanceAlongLine) => {
     return {
         Longitude: start[0] + ((end[0] - start[0]) * fraction),
         Latitude: start[1] + ((end[1] - start[1]) * fraction),
+        SegmentSpeedKmh: geometry.speeds?.[low] ?? null,
     };
 };
 
@@ -302,6 +330,14 @@ function joinBranch(main, branch) {
     route.days = branch.days;
     if (!main.curve && !branch.curve) return route;
 
+    // Keep edge speeds aligned with the same prefix, branch and suffix.
+    // The artificial 25 km/h timing for unprofiled parts stays internal.
+    route.speeds = Array.from({ length: points.length - 1 }, (_, i) => {
+        if (i < first) return main.speeds?.[i];
+        if (i < last) return branch.speeds?.[i - first];
+        return main.speeds?.[main.points.length - points.length + i];
+    });
+
     // Clip each source profile before concatenating seconds. Keep vertical
     // signal waits once, on the incoming slice. Normalise distance only.
     const distances = route.cumulativeDistances;
@@ -347,6 +383,38 @@ function dayPenalty(days, serviceDay) {
     if (serviceDay && days.some(d => d.date === serviceDay.date)) return -6;
     if (serviceDay && days.some(d => d.weekday === serviceDay.weekday)) return -3;
     return 3;
+}
+
+// GPS mode keeps the reported coordinates. Only match the line profile,
+// using the same journey direction field as the builder's ClickHouse query.
+function gpsSegmentSpeed(vehicle, entry) {
+    if (vehicle.Operator !== 'VAN' || entry?.mode !== 'Bus') return null;
+    const position = [vehicle.Longitude, vehicle.Latitude];
+    const direction = vehicle.JourneyIdentifier?.split(':')[3];
+    const day = serviceDate(vehicle.Betriebstag);
+    let best = Infinity, speed = null;
+    for (const geometry of snapshotGeometry(entry)) {
+        if ((direction === 'H' || direction === 'R') && geometry.direction !== direction) continue;
+        const projection = projectOntoGeometry(position, geometry);
+        const metres = Math.sqrt(projection.squaredDistance) * 111200;
+        if (metres > 35) continue;
+        const score = metres + dayPenalty(geometry.days, day);
+        if (score < best) {
+            best = score;
+            speed = geometry.speeds?.[projection.edge] ?? null;
+        } else if (score === best && geometry.speeds?.[projection.edge] !== speed) {
+            speed = null;
+        }
+    }
+    return speed;
+}
+
+async function addGpsSegmentSpeeds(vehicles) {
+    const snapshot = await shapes.current();
+    for (const vehicle of Object.values(vehicles)) {
+        if (vehicle.Produkt !== 'Bus') continue;
+        vehicle.SegmentSpeedKmh = gpsSegmentSpeed(vehicle, snapshot?.routes[vehicle.Linienname]);
+    }
 }
 
 const estimateGpsPosition = async (vgn, line, currentStop, nextStop, progress, product, context = {}) => {
@@ -407,6 +475,7 @@ const estimateGpsPosition = async (vgn, line, currentStop, nextStop, progress, p
 
 module.exports = {
     VALID_LINES,
+    addGpsSegmentSpeeds,
     calculateTripProgress,
     estimateGpsPosition,
     prepareGeometry,

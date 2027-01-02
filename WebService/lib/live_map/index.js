@@ -7,7 +7,7 @@ const {
     getGpsVehicleValues,
 } = require('@lib/redis');
 const { live } = require('@lib/clickhouse');
-const { calculateTripProgress, estimateGpsPosition } = require('./estimated_gps');
+const { calculateTripProgress, estimateGpsPosition, addGpsSegmentSpeeds } = require('./estimated_gps');
 const { linequerySchema } = require('./query_schema');
 const { traceVgnClient } = require('@lib/api_trace');
 const { recordLiveMapPositions } = require('./metrics');
@@ -56,7 +56,8 @@ const enrichTrip = async (trip, now) => {
     return {
         ...publicTrip,
         PercentageToNextStop: progress,
-        EstimatedGPS,
+        EstimatedGPS: EstimatedGPS && { Latitude: EstimatedGPS.Latitude, Longitude: EstimatedGPS.Longitude },
+        ...(trip.Produkt === 'Bus' ? { SegmentSpeedKmh: EstimatedGPS?.SegmentSpeedKmh ?? null } : {}),
         Haltestellenname: currentStop.Haltestellenname,
         Produkte: currentStop.Produkte,
         Latitude: displayPosition.Latitude,
@@ -139,7 +140,9 @@ const startLiveMapPositionWorker = () => {
 const getLiveMapPayload = async (query = {}, options = {}) => {
     const values = options.validated ? query : await linequerySchema.validateAsync(query);
     if (values.source === 'gps') {
-        return { ...await getGpsVehicleValues(values), __meta: { source: 'gps' } };
+        const vehicles = await getGpsVehicleValues(values);
+        await addGpsSegmentSpeeds(vehicles);
+        return { ...vehicles, __meta: { source: 'gps' } };
     }
     const lineFilter = values.Linie ? new Set(values.Linie.split(',')) : null;
     const allTripValues = values.boundingBox
